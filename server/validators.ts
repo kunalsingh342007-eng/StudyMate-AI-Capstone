@@ -10,6 +10,11 @@ import {
   StudyLevel,
   MistakeCategory,
   ConfidenceLevel,
+  NoteAIAssistRequest,
+  NoteAIAction,
+  NoteStudyPackMode,
+  NoteReportReason,
+  NoteVisibility,
 } from '../src/types/index.js';
 
 export interface ValidationResult<T> {
@@ -409,3 +414,180 @@ export function validateParseSyllabusInput(body: any): ValidationResult<ParseSyl
     },
   };
 }
+
+const VALID_NOTE_AI_ACTIONS: NoteAIAction[] = [
+  'explain',
+  'hinglish',
+  'example',
+  'summarize',
+  'simplify',
+  'practice_questions',
+  'follow_up',
+];
+
+export function validateNoteAIAssistInput(body: any): ValidationResult<NoteAIAssistRequest> {
+  if (!body || typeof body !== 'object') {
+    return { success: false, error: 'Request body must be a valid JSON object.' };
+  }
+
+  const {
+    action,
+    selectedText,
+    surroundingContext,
+    noteTitle,
+    subject,
+    sourceType,
+    pageNumber,
+    followUpQuestion,
+    history,
+  } = body;
+
+  const cleanAction: NoteAIAction = VALID_NOTE_AI_ACTIONS.includes(action) ? action : 'explain';
+
+  if (typeof selectedText !== 'string' || selectedText.trim().length < 2) {
+    return { success: false, error: 'Please highlight at least a few characters of text to ask AI.' };
+  }
+  if (selectedText.trim().length > 4000) {
+    return { success: false, error: 'Selected passage is too long (maximum 4,000 characters).' };
+  }
+
+  if (cleanAction === 'follow_up' && (typeof followUpQuestion !== 'string' || !followUpQuestion.trim())) {
+    return { success: false, error: 'Please enter a follow-up question.' };
+  }
+
+  const sanitizedHistory: { role: 'user' | 'assistant'; content: string }[] = Array.isArray(history)
+    ? history
+        .slice(-8)
+        .filter(
+          (m) =>
+            m &&
+            (m.role === 'user' || m.role === 'assistant') &&
+            typeof m.content === 'string' &&
+            m.content.trim().length > 0
+        )
+        .map((m) => ({
+          role: m.role,
+          content: m.content.trim().slice(0, 1200),
+        }))
+    : [];
+
+  return {
+    success: true,
+    data: {
+      action: cleanAction,
+      selectedText: selectedText.trim(),
+      surroundingContext:
+        typeof surroundingContext === 'string' && surroundingContext.trim()
+          ? surroundingContext.trim().slice(0, 2000)
+          : undefined,
+      noteTitle: typeof noteTitle === 'string' && noteTitle.trim() ? noteTitle.trim().slice(0, 200) : 'Study Note',
+      subject: typeof subject === 'string' && subject.trim() ? subject.trim().slice(0, 120) : 'General Studies',
+      sourceType: sourceType === 'pdf' ? 'pdf' : 'note',
+      pageNumber:
+        typeof pageNumber === 'number' && Number.isFinite(pageNumber) && pageNumber >= 1
+          ? Math.floor(pageNumber)
+          : undefined,
+      followUpQuestion:
+        typeof followUpQuestion === 'string' && followUpQuestion.trim()
+          ? followUpQuestion.trim().slice(0, 1000)
+          : undefined,
+      history: sanitizedHistory,
+    },
+  };
+}
+
+const VALID_STUDY_PACK_MODES: NoteStudyPackMode[] = [
+  'summary',
+  'flashcards',
+  'practice_questions',
+  'key_definitions',
+  'revision_checklist',
+];
+
+export function validateNoteStudyPackInput(body: any): ValidationResult<{
+  mode: NoteStudyPackMode;
+  title: string;
+  subject: string;
+  content: string;
+}> {
+  if (!body || typeof body !== 'object') {
+    return { success: false, error: 'Request body must be a valid JSON object.' };
+  }
+  const { mode, title, subject, content } = body;
+  if (!VALID_STUDY_PACK_MODES.includes(mode)) {
+    return { success: false, error: 'Unsupported study tool mode requested.' };
+  }
+  if (typeof content !== 'string' || content.trim().length < 20) {
+    return { success: false, error: 'Note or document needs at least 20 characters of text before generating study tools.' };
+  }
+  return {
+    success: true,
+    data: {
+      mode,
+      title: typeof title === 'string' && title.trim() ? title.trim().slice(0, 200) : 'Study Note',
+      subject: typeof subject === 'string' && subject.trim() ? subject.trim().slice(0, 120) : 'General Studies',
+      content: content.trim().slice(0, 12000),
+    },
+  };
+}
+
+export function validateNoteSharingInput(body: any): ValidationResult<{
+  visibility: NoteVisibility;
+  addRecipientUid?: string;
+  addRecipientEmail?: string;
+  removeRecipientUid?: string;
+  copyrightConfirmed?: boolean;
+}> {
+  if (!body || typeof body !== 'object') {
+    return { success: false, error: 'Request body must be a valid JSON object.' };
+  }
+  const { visibility, addRecipientUid, addRecipientEmail, removeRecipientUid, copyrightConfirmed } = body;
+  if (visibility !== 'private' && visibility !== 'shared' && visibility !== 'public') {
+    return { success: false, error: 'Visibility must be private, shared, or public.' };
+  }
+  return {
+    success: true,
+    data: {
+      visibility,
+      addRecipientUid: typeof addRecipientUid === 'string' && addRecipientUid.trim() ? addRecipientUid.trim() : undefined,
+      addRecipientEmail:
+        typeof addRecipientEmail === 'string' && addRecipientEmail.trim()
+          ? addRecipientEmail.trim().toLowerCase()
+          : undefined,
+      removeRecipientUid:
+        typeof removeRecipientUid === 'string' && removeRecipientUid.trim()
+          ? removeRecipientUid.trim()
+          : undefined,
+      copyrightConfirmed: Boolean(copyrightConfirmed),
+    },
+  };
+}
+
+const VALID_REPORT_REASONS: NoteReportReason[] = [
+  'inaccurate',
+  'copyright',
+  'spam',
+  'inappropriate',
+  'other',
+];
+
+export function validateNoteReportInput(body: any): ValidationResult<{
+  reason: NoteReportReason;
+  details?: string;
+}> {
+  if (!body || typeof body !== 'object') {
+    return { success: false, error: 'Request body must be a valid JSON object.' };
+  }
+  const { reason, details } = body;
+  if (!VALID_REPORT_REASONS.includes(reason)) {
+    return { success: false, error: 'Please select a valid report reason.' };
+  }
+  return {
+    success: true,
+    data: {
+      reason,
+      details: typeof details === 'string' && details.trim() ? details.trim().slice(0, 600) : undefined,
+    },
+  };
+}
+

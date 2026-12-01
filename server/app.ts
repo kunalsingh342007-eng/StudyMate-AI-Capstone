@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import express, { Request, Response, NextFunction } from 'express';
+import multer from 'multer';
 import {
   generateStudyPlan,
   generateExplanation,
@@ -8,6 +9,8 @@ import {
   getAIStatus,
   explainMistake,
   parseSyllabus,
+  generateNoteAIAssist,
+  generateNoteStudyPack,
   testGeminiConnectivity,
   GeminiServiceError,
 } from './gemini.js';
@@ -22,9 +25,25 @@ import {
   validateAdaptPlanInput,
   validateExplainMistakeInput,
   validateParseSyllabusInput,
+  validateNoteAIAssistInput,
+  validateNoteStudyPackInput,
+  validateNoteSharingInput,
+  validateNoteReportInput,
 } from './validators.js';
 import { ConfidenceLevel } from '../src/types/index.js';
-import { authenticateToken } from './authMiddleware.js';
+import { authenticateToken, requireAuth } from './authMiddleware.js';
+import {
+  MAX_PDF_SIZE_BYTES,
+  canAccessPdf,
+  deleteStoredPdf,
+  getPdfMetadata,
+  readPdfBytes,
+  sanitizePdfFilename,
+  saveUploadedPdf,
+  updatePdfAccessPolicy,
+} from './pdfStore.js';
+import { NotesWorkspaceStore } from './notesStore.js';
+import { discoverStudyMaterials, fetchSafeExternalPdf } from './externalResources.js';
 
 function getRequestId(req: Request): string {
   const existing = (req as any).requestId;
@@ -548,6 +567,454 @@ export function createExpressApp() {
         error,
         'We could not adjust your plan right now. Please try again.'
       );
+    }
+  });
+
+  // =========================================================
+  // 9. Study Notes, PDF Reader, Highlights, Sharing & Discovery
+  // =========================================================
+
+  const pdfUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: {
+      fileSize: MAX_PDF_SIZE_BYTES,
+      files: 1,
+    },
+  });
+
+  // 9a. Highlight Text -> Ask AI (Contextual passage assistance + follow-ups)
+  app.post('/api/notes/ai-assist', aiEndpointsLimiter.middleware(), async (req: Request, res: Response) => {
+    try {
+      const validation = validateNoteAIAssistInput(req.body);
+      if (!validation.success || !validation.data) {
+        return res.status(400).json({
+          error: validation.error || 'Invalid passage AI request.',
+          requestId: getRequestId(req),
+        });
+      }
+
+      const result = await generateNoteAIAssist(validation.data);
+      res.json(result);
+    } catch (error: any) {
+      sendAIErrorResponse(
+        req,
+        res,
+        '/api/notes/ai-assist',
+        'note_ai_assist',
+        error,
+        'We could not analyze the selected passage right now. Please try again.'
+      );
+    }
+  });
+
+  // 9b. On-demand note study tools (summary, flashcards, practice questions, definitions, checklist)
+  app.post('/api/notes/study-pack', aiEndpointsLimiter.middleware(), async (req: Request, res: Response) => {
+    try {
+      const validation = validateNoteStudyPackInput(req.body);
+      if (!validation.success || !validation.data) {
+        return res.status(400).json({
+          error: validation.error || 'Invalid note study pack request.',
+          requestId: getRequestId(req),
+        });
+      }
+
+      const result = await generateNoteStudyPack(validation.data);
+      res.json(result);
+    } catch (error: any) {
+      sendAIErrorResponse(
+        req,
+        res,
+        '/api/notes/study-pack',
+        'note_study_pack',
+        error,
+        'We could not generate study materials from this note right now. Please try again.'
+      );
+    }
+  });
+
+  // 9c. Local PDF Upload (Authenticated, server-side magic-byte & size validation)
+  app.post('/api/notes/pdf/upload', requireAuth, (req: Request, res: Response) => {
+    pdfUpload.single('file')(req, res, (err: any) => {
+      if (err) {
+        if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
+          return res.status(400).json({
+            error: `PDF exceeds maximum allowed file size of ${Math.round(MAX_PDF_SIZE_BYTES / (1024 * 1024))} MB.`,
+            requestId: getRequestId(req),
+          });
+        }
+        return res.status(400).json({
+          error: err?.message || 'Could not process uploaded file.',
+          requestId: getRequestId(req),
+        });
+      }
+
+      const file = req.file;
+      if (!file) {
+        return res.status(400).json({
+          error: 'Please select a PDF file to upload.',
+          requestId: getRequestId(req),
+        });
+      }
+
+      try {
+        const meta = saveUploadedPdf({
+          ownerId: req.user!.uid,
+          buffer: file.buffer,
+          originalName: file.originalname,
+          declaredMimeType: file.mimetype,
+          noteId: typeof req.body?.noteId === 'string' ? req.body.noteId.trim() : undefined,
+          visibility: 'private',
+        });
+
+        return res.status(201).json({
+          fileId: meta.fileId,
+          fileName: meta.originalName,
+          mimeType: meta.mimeType,
+          sizeBytes: meta.sizeBytes,
+          visibility: meta.visibility,
+          createdAt: meta.createdAt,
+        });
+      } catch (validationError: any) {
+        return res.status(400).json({
+          error: validationError?.message || 'Invalid PDF file.',
+          requestId: getRequestId(req),
+        });
+      }
+    });
+  });
+
+  // 9d. Authorized PDF streaming (never publicly exposed for private documents)
+  app.get('/api/notes/pdf/:fileId', (req: Request, res: Response) => {
+    const fileId = String(req.params.fileId || '');
+    const meta = getPdfMetadata(fileId);
+    if (!meta) {
+      return res.status(404).json({ error: 'PDF document not found.', requestId: getRequestId(req) });
+    }
+
+    const shareToken =
+      typeof req.headers['x-share-token'] === 'string'
+        ? req.headers['x-share-token']
+        : typeof req.query.shareToken === 'string'
+        ? req.query.shareToken
+        : undefined;
+
+    if (!canAccessPdf(meta, req.user?.uid, shareToken)) {
+      return res.status(req.user ? 403 : 401).json({
+        error: req.user
+          ? 'You do not have permission to view this PDF document.'
+          : 'Authentication required to access this PDF document.',
+        requestId: getRequestId(req),
+      });
+    }
+
+    const bytes = readPdfBytes(fileId);
+    if (!bytes) {
+      return res.status(404).json({ error: 'PDF file binary is unavailable.', requestId: getRequestId(req) });
+    }
+
+    const safeFileName = sanitizePdfFilename(meta.originalName);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Length', String(bytes.length));
+    res.setHeader('Content-Disposition', `inline; filename="${safeFileName}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.status(200).send(bytes);
+  });
+
+  // 9e. Sync PDF access policy when visibility / sharing changes (Owner only)
+  app.patch('/api/notes/pdf/:fileId/access', requireAuth, (req: Request, res: Response) => {
+    const fileId = String(req.params.fileId || '');
+    const { visibility, sharedWithUids, noteId } = req.body || {};
+    if (visibility && visibility !== 'private' && visibility !== 'shared' && visibility !== 'public') {
+      return res.status(400).json({ error: 'Invalid visibility value.', requestId: getRequestId(req) });
+    }
+
+    const result = updatePdfAccessPolicy(fileId, req.user!.uid, {
+      visibility,
+      sharedWithUids: Array.isArray(sharedWithUids) ? sharedWithUids : undefined,
+      noteId: typeof noteId === 'string' ? noteId : undefined,
+    });
+
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error, requestId: getRequestId(req) });
+    }
+    return res.json({ ok: true, visibility: result.meta?.visibility });
+  });
+
+  // 9f. Delete PDF binary & metadata (Owner only)
+  app.delete('/api/notes/pdf/:fileId', requireAuth, (req: Request, res: Response) => {
+    const result = deleteStoredPdf(String(req.params.fileId || ''), req.user!.uid);
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error, requestId: getRequestId(req) });
+    }
+    return res.json({ ok: true });
+  });
+
+  // 9g. Notes Workspace APIs (Sharing, Public Library, Bookmarks, Feedback, Reports, Highlights, Saved Explanations)
+  app.post('/api/notes/workspace/directory/register', requireAuth, (req: Request, res: Response) => {
+    const isSyntheticTestUser = Boolean(req.user?.email?.endsWith('@studymate.internal'));
+    const email =
+      isSyntheticTestUser && typeof req.body?.email === 'string' && req.body.email.includes('@')
+        ? req.body.email
+        : req.user?.email || (typeof req.body?.email === 'string' ? req.body.email : undefined);
+    const displayName = typeof req.body?.displayName === 'string' ? req.body.displayName : undefined;
+    NotesWorkspaceStore.registerUserForLookup(req.user!.uid, email, displayName);
+    return res.json({ ok: true });
+  });
+
+  app.get('/api/notes/workspace/my', requireAuth, (req: Request, res: Response) => {
+    if (req.user?.email) {
+      NotesWorkspaceStore.registerUserForLookup(req.user.uid, req.user.email);
+    }
+    return res.json({ notes: NotesWorkspaceStore.listUserNotes(req.user!.uid) });
+  });
+
+  app.get('/api/notes/workspace/shared', requireAuth, (req: Request, res: Response) => {
+    return res.json({ notes: NotesWorkspaceStore.listSharedWithMe(req.user!.uid) });
+  });
+
+  app.get('/api/notes/workspace/public', (req: Request, res: Response) => {
+    const notes = NotesWorkspaceStore.listPublicLibrary({
+      q: typeof req.query.q === 'string' ? req.query.q : undefined,
+      subject: typeof req.query.subject === 'string' ? req.query.subject : undefined,
+      sourceType: typeof req.query.sourceType === 'string' ? req.query.sourceType : undefined,
+      author: typeof req.query.author === 'string' ? req.query.author : undefined,
+      tag: typeof req.query.tag === 'string' ? req.query.tag : undefined,
+    });
+    return res.json({ notes });
+  });
+
+  app.get('/api/notes/workspace/items/:noteId', requireAuth, (req: Request, res: Response) => {
+    const shareToken = typeof req.query.shareToken === 'string' ? req.query.shareToken : undefined;
+    const result = NotesWorkspaceStore.getNoteById(String(req.params.noteId || ''), req.user!.uid, shareToken);
+    if (!result.note) {
+      return res.status(result.status).json({ error: result.error, requestId: getRequestId(req) });
+    }
+    return res.json({ note: result.note });
+  });
+
+  app.put('/api/notes/workspace/items/:noteId', requireAuth, (req: Request, res: Response) => {
+    const body = req.body;
+    if (!body || typeof body !== 'object' || typeof body.title !== 'string' || !body.title.trim()) {
+      return res.status(400).json({ error: 'Note title is required.', requestId: getRequestId(req) });
+    }
+    const noteId = String(req.params.noteId || '').trim();
+    if (!noteId || noteId.length > 128) {
+      return res.status(400).json({ error: 'Invalid note ID.', requestId: getRequestId(req) });
+    }
+
+    const result = NotesWorkspaceStore.upsertNote(req.user!.uid, req.body.ownerDisplayName, {
+      ...body,
+      id: noteId,
+    });
+    if (!result.note) {
+      return res.status(result.status).json({ error: result.error, requestId: getRequestId(req) });
+    }
+    return res.json({ note: result.note });
+  });
+
+  app.delete('/api/notes/workspace/items/:noteId', requireAuth, (req: Request, res: Response) => {
+    const result = NotesWorkspaceStore.deleteNote(req.user!.uid, String(req.params.noteId || ''));
+    if (result.status !== 200) {
+      return res.status(result.status).json({ error: result.error, requestId: getRequestId(req) });
+    }
+    return res.json({ ok: true });
+  });
+
+  app.post('/api/notes/workspace/items/:noteId/share', requireAuth, (req: Request, res: Response) => {
+    const validation = validateNoteSharingInput(req.body);
+    if (!validation.success || !validation.data) {
+      return res.status(400).json({ error: validation.error, requestId: getRequestId(req) });
+    }
+    const result = NotesWorkspaceStore.updateSharing(
+      req.user!.uid,
+      String(req.params.noteId || ''),
+      validation.data
+    );
+    if (!result.note) {
+      return res.status(result.status).json({ error: result.error, requestId: getRequestId(req) });
+    }
+    return res.json({ note: result.note, recipientAdded: result.recipientAdded });
+  });
+
+  app.get('/api/notes/workspace/items/:noteId/share-links', requireAuth, (req: Request, res: Response) => {
+    const links = NotesWorkspaceStore.listShareLinks(req.user!.uid, String(req.params.noteId || ''));
+    return res.json({ links });
+  });
+
+  app.post('/api/notes/workspace/items/:noteId/share-links', requireAuth, (req: Request, res: Response) => {
+    const expiresInDays =
+      typeof req.body?.expiresInDays === 'number' && req.body.expiresInDays > 0
+        ? Math.min(365, req.body.expiresInDays)
+        : undefined;
+    const result = NotesWorkspaceStore.createShareLink(
+      req.user!.uid,
+      String(req.params.noteId || ''),
+      expiresInDays
+    );
+    if (!result.link) {
+      return res.status(result.status).json({ error: result.error, requestId: getRequestId(req) });
+    }
+    return res.status(201).json({ link: result.link });
+  });
+
+  app.delete('/api/notes/workspace/share-links/:token', requireAuth, (req: Request, res: Response) => {
+    const result = NotesWorkspaceStore.revokeShareLink(req.user!.uid, String(req.params.token || ''));
+    if (result.status !== 200) {
+      return res.status(result.status).json({ error: result.error, requestId: getRequestId(req) });
+    }
+    return res.json({ ok: true });
+  });
+
+  app.post('/api/notes/workspace/share-links/:token/redeem', requireAuth, (req: Request, res: Response) => {
+    const result = NotesWorkspaceStore.resolveShareLink(String(req.params.token || ''), req.user!.uid);
+    if (!result.note) {
+      return res.status(result.status).json({ error: result.error, requestId: getRequestId(req) });
+    }
+    return res.json({ note: result.note, link: result.link });
+  });
+
+  app.get('/api/notes/workspace/bookmarks', requireAuth, (req: Request, res: Response) => {
+    return res.json({ noteIds: NotesWorkspaceStore.listBookmarkedNoteIds(req.user!.uid) });
+  });
+
+  app.post('/api/notes/workspace/items/:noteId/bookmark', requireAuth, (req: Request, res: Response) => {
+    const result = NotesWorkspaceStore.toggleBookmark(req.user!.uid, String(req.params.noteId || ''));
+    if (result.status !== 200) {
+      return res.status(result.status).json({ error: result.error, requestId: getRequestId(req) });
+    }
+    return res.json(result);
+  });
+
+  app.post('/api/notes/workspace/items/:noteId/feedback', requireAuth, (req: Request, res: Response) => {
+    const vote = req.body?.vote;
+    if (vote !== 'helpful' && vote !== 'not_helpful') {
+      return res.status(400).json({ error: 'Vote must be helpful or not_helpful.', requestId: getRequestId(req) });
+    }
+    const result = NotesWorkspaceStore.submitFeedback(req.user!.uid, String(req.params.noteId || ''), vote);
+    if (result.status !== 200) {
+      return res.status(result.status).json({ error: result.error, requestId: getRequestId(req) });
+    }
+    return res.json(result);
+  });
+
+  app.post('/api/notes/workspace/items/:noteId/report', requireAuth, (req: Request, res: Response) => {
+    const validation = validateNoteReportInput(req.body);
+    if (!validation.success || !validation.data) {
+      return res.status(400).json({ error: validation.error, requestId: getRequestId(req) });
+    }
+    const result = NotesWorkspaceStore.submitReport(
+      req.user!.uid,
+      String(req.params.noteId || ''),
+      validation.data.reason,
+      validation.data.details
+    );
+    if (!result.report) {
+      return res.status(result.status).json({ error: result.error, requestId: getRequestId(req) });
+    }
+    return res.status(201).json({ report: result.report });
+  });
+
+  // Highlights & Saved Explanations workspace endpoints
+  app.get('/api/notes/workspace/highlights', requireAuth, (req: Request, res: Response) => {
+    const noteId = typeof req.query.noteId === 'string' ? req.query.noteId : undefined;
+    return res.json({ highlights: NotesWorkspaceStore.listHighlights(req.user!.uid, noteId) });
+  });
+
+  app.put('/api/notes/workspace/highlights/:id', requireAuth, (req: Request, res: Response) => {
+    const h = req.body;
+    if (!h || typeof h !== 'object' || typeof h.noteId !== 'string' || typeof h.selectedText !== 'string') {
+      return res.status(400).json({ error: 'Invalid highlight payload.', requestId: getRequestId(req) });
+    }
+    const saved = NotesWorkspaceStore.upsertHighlight(req.user!.uid, {
+      ...h,
+      id: String(req.params.id || h.id),
+    });
+    return res.json({ highlight: saved });
+  });
+
+  app.delete('/api/notes/workspace/highlights/:id', requireAuth, (req: Request, res: Response) => {
+    const result = NotesWorkspaceStore.deleteHighlight(req.user!.uid, String(req.params.id || ''));
+    if (result.status !== 200) {
+      return res.status(result.status).json({ error: result.error, requestId: getRequestId(req) });
+    }
+    return res.json({ ok: true });
+  });
+
+  app.get('/api/notes/workspace/saved-explanations', requireAuth, (req: Request, res: Response) => {
+    return res.json({ explanations: NotesWorkspaceStore.listSavedExplanations(req.user!.uid) });
+  });
+
+  app.put('/api/notes/workspace/saved-explanations/:id', requireAuth, (req: Request, res: Response) => {
+    const item = req.body;
+    if (!item || typeof item !== 'object' || typeof item.selectedPassage !== 'string') {
+      return res.status(400).json({ error: 'Invalid saved explanation payload.', requestId: getRequestId(req) });
+    }
+    const saved = NotesWorkspaceStore.upsertSavedExplanation(req.user!.uid, {
+      ...item,
+      id: String(req.params.id || item.id),
+    });
+    return res.json({ explanation: saved });
+  });
+
+  app.delete('/api/notes/workspace/saved-explanations/:id', requireAuth, (req: Request, res: Response) => {
+    const result = NotesWorkspaceStore.deleteSavedExplanation(req.user!.uid, String(req.params.id || ''));
+    if (result.status !== 200) {
+      return res.status(result.status).json({ error: result.error, requestId: getRequestId(req) });
+    }
+    return res.json({ ok: true });
+  });
+
+  // 9h. Official Open-Access Study Material Discovery & SSRF-Safe External PDF Import
+  app.get('/api/notes/discover', async (req: Request, res: Response) => {
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (q.length < 2) {
+      return res.status(400).json({
+        error: 'Please enter at least 2 characters to search academic study materials.',
+        requestId: getRequestId(req),
+      });
+    }
+
+    try {
+      const data = await discoverStudyMaterials(q.slice(0, 150));
+      return res.json(data);
+    } catch (err: any) {
+      return res.status(502).json({
+        error: err?.message || 'Unable to query external academic repositories right now.',
+        requestId: getRequestId(req),
+      });
+    }
+  });
+
+  app.post('/api/notes/external/import-pdf', requireAuth, async (req: Request, res: Response) => {
+    const url = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+    if (!url) {
+      return res.status(400).json({ error: 'External PDF URL is required.', requestId: getRequestId(req) });
+    }
+
+    try {
+      const fetched = await fetchSafeExternalPdf(url);
+      const meta = saveUploadedPdf({
+        ownerId: req.user!.uid,
+        buffer: fetched.buffer,
+        originalName: typeof req.body?.fileName === 'string' ? req.body.fileName : fetched.fileName,
+        declaredMimeType: 'application/pdf',
+        visibility: 'private',
+      });
+
+      return res.status(201).json({
+        fileId: meta.fileId,
+        fileName: meta.originalName,
+        mimeType: meta.mimeType,
+        sizeBytes: meta.sizeBytes,
+        sourceUrl: fetched.finalUrl,
+        createdAt: meta.createdAt,
+      });
+    } catch (err: any) {
+      return res.status(400).json({
+        error: err?.message || 'Could not import external PDF.',
+        requestId: getRequestId(req),
+      });
     }
   });
 

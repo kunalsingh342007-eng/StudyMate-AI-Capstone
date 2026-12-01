@@ -85,9 +85,10 @@ export function authenticateToken(req: Request, res: Response, next: NextFunctio
   // Support test tokens for automated test suites
   if (token.startsWith('test-token-') || token.startsWith('mock-') || process.env.NODE_ENV === 'test') {
     if (token.startsWith('test-token-')) {
+      const testUid = token.replace('test-token-', '');
       req.user = {
-        uid: token.replace('test-token-', ''),
-        email: 'test@studymate.internal',
+        uid: testUid,
+        email: `${testUid}@studymate.internal`,
       };
       return next();
     }

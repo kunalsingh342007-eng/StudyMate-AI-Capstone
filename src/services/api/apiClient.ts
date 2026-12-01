@@ -16,6 +16,18 @@ import {
   ParseSyllabusRequest,
   ParsedSyllabus,
   AIStatus,
+  NoteAIAssistRequest,
+  NoteAIAssistResponse,
+  NoteStudyPack,
+  NoteStudyPackMode,
+  StudyNote,
+  NoteVisibility,
+  NoteShareLink,
+  NoteReportReason,
+  NoteReport,
+  NoteHighlight,
+  SavedExplanation,
+  DiscoveredStudyResource,
 } from '../../types';
 
 import { auth } from '../firebase/firebase';
@@ -246,5 +258,356 @@ export const ApiClient = {
 
     return await res.json();
   },
+
+  async noteAIAssist(req: NoteAIAssistRequest): Promise<NoteAIAssistResponse> {
+    const res = await fetchWithTimeout('/api/notes/ai-assist', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(req),
+    });
+
+    if (!res.ok) {
+      const msg = await parseErrorResponse(res, 'We could not explain the selected passage right now. Please try again.');
+      throw new ApiError(msg, res.status);
+    }
+
+    return await res.json();
+  },
+
+  async generateNoteStudyPack(req: {
+    mode: NoteStudyPackMode;
+    title: string;
+    subject: string;
+    content: string;
+  }): Promise<NoteStudyPack> {
+    const res = await fetchWithTimeout('/api/notes/study-pack', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(req),
+    });
+
+    if (!res.ok) {
+      const msg = await parseErrorResponse(res, 'Could not generate study tools from this note right now.');
+      throw new ApiError(msg, res.status);
+    }
+
+    return await res.json();
+  },
+
+  async uploadNotePdf(
+    file: File,
+    noteId?: string
+  ): Promise<{ fileId: string; fileName: string; mimeType: string; sizeBytes: number }> {
+    const form = new FormData();
+    form.append('file', file);
+    if (noteId) form.append('noteId', noteId);
+
+    const res = await fetchWithTimeout('/api/notes/pdf/upload', {
+      method: 'POST',
+      body: form,
+    });
+
+    if (!res.ok) {
+      const msg = await parseErrorResponse(res, 'PDF upload failed. Please check the file and try again.');
+      throw new ApiError(msg, res.status);
+    }
+
+    return await res.json();
+  },
+
+  async fetchNotePdfArrayBuffer(fileId: string, shareToken?: string): Promise<ArrayBuffer> {
+    const res = await fetchWithTimeout(`/api/notes/pdf/${encodeURIComponent(fileId)}`, {
+      method: 'GET',
+      headers: shareToken ? { 'x-share-token': shareToken } : undefined,
+    });
+
+    if (!res.ok) {
+      const msg = await parseErrorResponse(res, 'Unable to load PDF document.');
+      throw new ApiError(msg, res.status);
+    }
+
+    return await res.arrayBuffer();
+  },
+
+  async syncPdfAccess(
+    fileId: string,
+    payload: { visibility?: NoteVisibility; sharedWithUids?: string[]; noteId?: string }
+  ): Promise<void> {
+    const res = await fetchWithTimeout(`/api/notes/pdf/${encodeURIComponent(fileId)}/access`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const msg = await parseErrorResponse(res, 'Could not update PDF access settings.');
+      throw new ApiError(msg, res.status);
+    }
+  },
+
+  async deleteStoredPdf(fileId: string): Promise<void> {
+    const res = await fetchWithTimeout(`/api/notes/pdf/${encodeURIComponent(fileId)}`, {
+      method: 'DELETE',
+    });
+    if (!res.ok && res.status !== 404) {
+      const msg = await parseErrorResponse(res, 'Could not delete stored PDF file.');
+      throw new ApiError(msg, res.status);
+    }
+  },
+
+  async registerNotesDirectory(displayName?: string, email?: string): Promise<void> {
+    await fetchWithTimeout('/api/notes/workspace/directory/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ displayName, email }),
+    }).catch(() => {});
+  },
+
+  async getMyWorkspaceNotes(): Promise<StudyNote[]> {
+    const res = await fetchWithTimeout('/api/notes/workspace/my', { method: 'GET' });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data?.notes) ? data.notes : [];
+  },
+
+  async getSharedWorkspaceNotes(): Promise<StudyNote[]> {
+    const res = await fetchWithTimeout('/api/notes/workspace/shared', { method: 'GET' });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data?.notes) ? data.notes : [];
+  },
+
+  async getPublicLibraryNotes(filters?: {
+    q?: string;
+    subject?: string;
+    sourceType?: string;
+    author?: string;
+    tag?: string;
+  }): Promise<StudyNote[]> {
+    const params = new URLSearchParams();
+    if (filters?.q) params.set('q', filters.q);
+    if (filters?.subject) params.set('subject', filters.subject);
+    if (filters?.sourceType) params.set('sourceType', filters.sourceType);
+    if (filters?.author) params.set('author', filters.author);
+    if (filters?.tag) params.set('tag', filters.tag);
+    const qs = params.toString();
+    const res = await fetchWithTimeout(`/api/notes/workspace/public${qs ? `?${qs}` : ''}`, {
+      method: 'GET',
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data?.notes) ? data.notes : [];
+  },
+
+  async upsertWorkspaceNote(note: StudyNote): Promise<StudyNote | null> {
+    const res = await fetchWithTimeout(`/api/notes/workspace/items/${encodeURIComponent(note.id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(note),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data?.note || null;
+  },
+
+  async deleteWorkspaceNote(noteId: string): Promise<void> {
+    await fetchWithTimeout(`/api/notes/workspace/items/${encodeURIComponent(noteId)}`, {
+      method: 'DELETE',
+    }).catch(() => {});
+  },
+
+  async shareWorkspaceNote(
+    noteId: string,
+    payload: {
+      visibility: NoteVisibility;
+      addRecipientUid?: string;
+      addRecipientEmail?: string;
+      removeRecipientUid?: string;
+      copyrightConfirmed?: boolean;
+    }
+  ): Promise<{ note: StudyNote; recipientAdded?: { uid: string; displayName: string } }> {
+    const res = await fetchWithTimeout(`/api/notes/workspace/items/${encodeURIComponent(noteId)}/share`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const msg = await parseErrorResponse(res, 'Could not update note sharing settings.');
+      throw new ApiError(msg, res.status);
+    }
+    return await res.json();
+  },
+
+  async listShareLinks(noteId: string): Promise<NoteShareLink[]> {
+    const res = await fetchWithTimeout(`/api/notes/workspace/items/${encodeURIComponent(noteId)}/share-links`, {
+      method: 'GET',
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data?.links) ? data.links : [];
+  },
+
+  async createShareLink(noteId: string, expiresInDays?: number): Promise<NoteShareLink> {
+    const res = await fetchWithTimeout(`/api/notes/workspace/items/${encodeURIComponent(noteId)}/share-links`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expiresInDays }),
+    });
+    if (!res.ok) {
+      const msg = await parseErrorResponse(res, 'Could not create share link.');
+      throw new ApiError(msg, res.status);
+    }
+    const data = await res.json();
+    return data.link;
+  },
+
+  async revokeShareLink(token: string): Promise<void> {
+    const res = await fetchWithTimeout(`/api/notes/workspace/share-links/${encodeURIComponent(token)}`, {
+      method: 'DELETE',
+    });
+    if (!res.ok) {
+      const msg = await parseErrorResponse(res, 'Could not revoke share link.');
+      throw new ApiError(msg, res.status);
+    }
+  },
+
+  async redeemShareLink(token: string): Promise<{ note: StudyNote; link: NoteShareLink }> {
+    const res = await fetchWithTimeout(`/api/notes/workspace/share-links/${encodeURIComponent(token)}/redeem`, {
+      method: 'POST',
+    });
+    if (!res.ok) {
+      const msg = await parseErrorResponse(res, 'Invalid or expired share link.');
+      throw new ApiError(msg, res.status);
+    }
+    return await res.json();
+  },
+
+  async getWorkspaceBookmarks(): Promise<string[]> {
+    const res = await fetchWithTimeout('/api/notes/workspace/bookmarks', { method: 'GET' });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data?.noteIds) ? data.noteIds : [];
+  },
+
+  async toggleWorkspaceBookmark(noteId: string): Promise<{ bookmarked: boolean; bookmarkCount: number }> {
+    const res = await fetchWithTimeout(`/api/notes/workspace/items/${encodeURIComponent(noteId)}/bookmark`, {
+      method: 'POST',
+    });
+    if (!res.ok) {
+      const msg = await parseErrorResponse(res, 'Could not update bookmark.');
+      throw new ApiError(msg, res.status);
+    }
+    return await res.json();
+  },
+
+  async submitWorkspaceFeedback(
+    noteId: string,
+    vote: 'helpful' | 'not_helpful'
+  ): Promise<{ helpfulCount: number; notHelpfulCount: number }> {
+    const res = await fetchWithTimeout(`/api/notes/workspace/items/${encodeURIComponent(noteId)}/feedback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ vote }),
+    });
+    if (!res.ok) {
+      const msg = await parseErrorResponse(res, 'Could not submit feedback.');
+      throw new ApiError(msg, res.status);
+    }
+    return await res.json();
+  },
+
+  async submitWorkspaceReport(
+    noteId: string,
+    reason: NoteReportReason,
+    details?: string
+  ): Promise<NoteReport> {
+    const res = await fetchWithTimeout(`/api/notes/workspace/items/${encodeURIComponent(noteId)}/report`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason, details }),
+    });
+    if (!res.ok) {
+      const msg = await parseErrorResponse(res, 'Could not submit report.');
+      throw new ApiError(msg, res.status);
+    }
+    const data = await res.json();
+    return data.report;
+  },
+
+  async listWorkspaceHighlights(noteId?: string): Promise<NoteHighlight[]> {
+    const qs = noteId ? `?noteId=${encodeURIComponent(noteId)}` : '';
+    const res = await fetchWithTimeout(`/api/notes/workspace/highlights${qs}`, { method: 'GET' });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data?.highlights) ? data.highlights : [];
+  },
+
+  async upsertWorkspaceHighlight(highlight: NoteHighlight): Promise<void> {
+    await fetchWithTimeout(`/api/notes/workspace/highlights/${encodeURIComponent(highlight.id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(highlight),
+    }).catch(() => {});
+  },
+
+  async deleteWorkspaceHighlight(id: string): Promise<void> {
+    await fetchWithTimeout(`/api/notes/workspace/highlights/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }).catch(() => {});
+  },
+
+  async listWorkspaceSavedExplanations(): Promise<SavedExplanation[]> {
+    const res = await fetchWithTimeout('/api/notes/workspace/saved-explanations', { method: 'GET' });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data?.explanations) ? data.explanations : [];
+  },
+
+  async upsertWorkspaceSavedExplanation(item: SavedExplanation): Promise<void> {
+    await fetchWithTimeout(`/api/notes/workspace/saved-explanations/${encodeURIComponent(item.id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(item),
+    }).catch(() => {});
+  },
+
+  async deleteWorkspaceSavedExplanation(id: string): Promise<void> {
+    await fetchWithTimeout(`/api/notes/workspace/saved-explanations/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }).catch(() => {});
+  },
+
+  async discoverStudyMaterials(queryText: string): Promise<{
+    resources: DiscoveredStudyResource[];
+    providersChecked: string[];
+  }> {
+    const res = await fetchWithTimeout(`/api/notes/discover?q=${encodeURIComponent(queryText)}`, {
+      method: 'GET',
+    });
+    if (!res.ok) {
+      const msg = await parseErrorResponse(res, 'Could not search open-access academic resources.');
+      throw new ApiError(msg, res.status);
+    }
+    return await res.json();
+  },
+
+  async importExternalPdf(url: string, fileName?: string): Promise<{
+    fileId: string;
+    fileName: string;
+    mimeType: string;
+    sizeBytes: number;
+    sourceUrl: string;
+  }> {
+    const res = await fetchWithTimeout('/api/notes/external/import-pdf', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url, fileName }),
+    });
+    if (!res.ok) {
+      const msg = await parseErrorResponse(res, 'Could not import PDF from this external URL.');
+      throw new ApiError(msg, res.status);
+    }
+    return await res.json();
+  },
 };
+
 

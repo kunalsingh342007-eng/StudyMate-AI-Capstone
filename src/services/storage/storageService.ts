@@ -17,6 +17,8 @@ import {
   MockExamSession,
   TutorMessage,
   StudyNote,
+  NoteHighlight,
+  SavedExplanation,
   UserProfile,
   StudySubject,
   DailyTask,
@@ -59,6 +61,8 @@ const STORAGE_KEYS = {
   MOCK_EXAMS: 'studymate_mock_exams',
   TUTOR_CHAT: 'studymate_tutor_chat',
   NOTES: 'studymate_notes',
+  NOTE_HIGHLIGHTS: 'studymate_note_highlights',
+  NOTE_BOOKMARKS: 'studymate_note_bookmarks',
   USER_PROFILE: 'studymate_user_profile',
   PROFILE_AVATAR: 'studymate_profile_avatar',
 };
@@ -1918,52 +1922,358 @@ Peterson's Solution achieves mutual exclusion for 2 processes using flag array a
     }
   },
 
-  // --- Study Notes ---
+  // --- Study Notes, Highlights, Saved Explanations & Bookmarks ---
   getNotes(): StudyNote[] {
     try {
       const data = getItem(STORAGE_KEYS.NOTES);
-      return data ? JSON.parse(data) : [];
+      const raw: StudyNote[] = data ? JSON.parse(data) : [];
+      if (!Array.isArray(raw)) return [];
+      return raw.map((note) => ({
+        ...note,
+        sourceType: note.sourceType || 'note',
+        visibility: note.visibility || 'private',
+        sharedWithUids: Array.isArray(note.sharedWithUids) ? note.sharedWithUids : [],
+        tags: Array.isArray(note.tags) ? note.tags : [],
+        isPinned: Boolean(note.isPinned),
+        isFavorite: Boolean(note.isFavorite),
+        isArchived: Boolean(note.isArchived),
+      }));
     } catch (e) {
       return [];
     }
   },
 
-  saveNote(note: StudyNote): void {
+  replaceNotes(notes: StudyNote[]): void {
+    try {
+      setItem(STORAGE_KEYS.NOTES, JSON.stringify(notes));
+      notifyChange();
+    } catch (e) {
+      console.error('Failed to replace study notes', e);
+    }
+  },
+
+  saveNote(note: StudyNote): StudyNote {
+    const now = new Date().toISOString();
+    const normalized: StudyNote = {
+      ...note,
+      ownerId: note.ownerId || activeUserId || 'local',
+      sourceType: note.sourceType || 'note',
+      visibility: note.visibility || 'private',
+      sharedWithUids: Array.isArray(note.sharedWithUids) ? note.sharedWithUids : [],
+      tags: Array.isArray(note.tags) ? note.tags : [],
+      isPinned: Boolean(note.isPinned),
+      isFavorite: Boolean(note.isFavorite),
+      isArchived: Boolean(note.isArchived),
+      createdAt: note.createdAt || now,
+      updatedAt: now,
+    };
     try {
       const notes = this.getNotes();
-      const existingIdx = notes.findIndex((n) => n.id === note.id);
+      const existingIdx = notes.findIndex((n) => n.id === normalized.id);
       if (existingIdx !== -1) {
-        notes[existingIdx] = { ...note, updatedAt: new Date().toISOString() };
+        notes[existingIdx] = normalized;
       } else {
-        notes.unshift(note);
+        notes.unshift(normalized);
       }
       setItem(STORAGE_KEYS.NOTES, JSON.stringify(notes));
       notifyChange();
     } catch (e) {
       console.error('Failed to save study note', e);
     }
+    return normalized;
   },
 
   deleteNote(id: string): void {
     try {
       const notes = this.getNotes().filter((n) => n.id !== id);
       setItem(STORAGE_KEYS.NOTES, JSON.stringify(notes));
+      // Also clean up local highlights linked strictly to deleted note
+      const highlights = this.getNoteHighlights().filter((h) => h.noteId !== id);
+      setItem(STORAGE_KEYS.NOTE_HIGHLIGHTS, JSON.stringify(highlights));
       notifyChange();
     } catch (e) {
       console.error('Failed to delete note', e);
     }
   },
 
-  togglePinNote(id: string): void {
+  togglePinNote(id: string): StudyNote | null {
     try {
-      const notes = this.getNotes().map((n) =>
-        n.id === id ? { ...n, isPinned: !n.isPinned, updatedAt: new Date().toISOString() } : n
-      );
+      let updated: StudyNote | null = null;
+      const notes = this.getNotes().map((n) => {
+        if (n.id !== id) return n;
+        updated = { ...n, isPinned: !n.isPinned, updatedAt: new Date().toISOString() };
+        return updated;
+      });
       setItem(STORAGE_KEYS.NOTES, JSON.stringify(notes));
       notifyChange();
+      return updated;
     } catch (e) {
       console.error('Failed to toggle pin on note', e);
+      return null;
     }
+  },
+
+  toggleFavoriteNote(id: string): StudyNote | null {
+    try {
+      let updated: StudyNote | null = null;
+      const notes = this.getNotes().map((n) => {
+        if (n.id !== id) return n;
+        updated = { ...n, isFavorite: !n.isFavorite, updatedAt: new Date().toISOString() };
+        return updated;
+      });
+      setItem(STORAGE_KEYS.NOTES, JSON.stringify(notes));
+      notifyChange();
+      return updated;
+    } catch (e) {
+      console.error('Failed to toggle favorite on note', e);
+      return null;
+    }
+  },
+
+  toggleArchiveNote(id: string, archived?: boolean): StudyNote | null {
+    try {
+      let updated: StudyNote | null = null;
+      const notes = this.getNotes().map((n) => {
+        if (n.id !== id) return n;
+        const nextArchived = typeof archived === 'boolean' ? archived : !n.isArchived;
+        updated = {
+          ...n,
+          isArchived: nextArchived,
+          isPinned: nextArchived ? false : n.isPinned,
+          updatedAt: new Date().toISOString(),
+        };
+        return updated;
+      });
+      setItem(STORAGE_KEYS.NOTES, JSON.stringify(notes));
+      notifyChange();
+      return updated;
+    } catch (e) {
+      console.error('Failed to toggle archive on note', e);
+      return null;
+    }
+  },
+
+  duplicateNote(id: string): StudyNote | null {
+    try {
+      const original = this.getNotes().find((n) => n.id === id);
+      if (!original) return null;
+      const now = new Date().toISOString();
+      const copy: StudyNote = {
+        ...original,
+        id: `note-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title: `${original.title} (Copy)`,
+        visibility: 'private',
+        sharedWithUids: [],
+        publishedAt: undefined,
+        bookmarkCount: 0,
+        helpfulCount: 0,
+        notHelpfulCount: 0,
+        isPinned: false,
+        isArchived: false,
+        lastOpenedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      };
+      return this.saveNote(copy);
+    } catch (e) {
+      console.error('Failed to duplicate note', e);
+      return null;
+    }
+  },
+
+  markNoteOpened(id: string): StudyNote | null {
+    try {
+      let updated: StudyNote | null = null;
+      const now = new Date().toISOString();
+      const notes = this.getNotes().map((n) => {
+        if (n.id !== id) return n;
+        updated = { ...n, lastOpenedAt: now };
+        return updated;
+      });
+      if (updated) {
+        setItem(STORAGE_KEYS.NOTES, JSON.stringify(notes));
+        notifyChange();
+      }
+      return updated;
+    } catch {
+      return null;
+    }
+  },
+
+  updateNotePdfPage(
+    id: string,
+    pageNumber: number,
+    pageCount?: number,
+    isScanned?: boolean
+  ): StudyNote | null {
+    try {
+      let updated: StudyNote | null = null;
+      const now = new Date().toISOString();
+      const notes = this.getNotes().map((n) => {
+        if (n.id !== id || !n.pdfMetadata) return n;
+        updated = {
+          ...n,
+          lastOpenedAt: now,
+          pdfMetadata: {
+            ...n.pdfMetadata,
+            lastReadPage: Math.max(1, pageNumber),
+            ...(typeof pageCount === 'number' && pageCount > 0 ? { pageCount } : {}),
+            ...(typeof isScanned === 'boolean' ? { isScanned } : {}),
+          },
+        };
+        return updated;
+      });
+      if (updated) {
+        setItem(STORAGE_KEYS.NOTES, JSON.stringify(notes));
+        notifyChange();
+      }
+      return updated;
+    } catch {
+      return null;
+    }
+  },
+
+  getNoteHighlights(noteId?: string): NoteHighlight[] {
+    try {
+      const data = getItem(STORAGE_KEYS.NOTE_HIGHLIGHTS);
+      const list: NoteHighlight[] = data ? JSON.parse(data) : [];
+      if (!Array.isArray(list)) return [];
+      return noteId ? list.filter((h) => h.noteId === noteId) : list;
+    } catch {
+      return [];
+    }
+  },
+
+  replaceNoteHighlights(highlights: NoteHighlight[]): void {
+    try {
+      setItem(STORAGE_KEYS.NOTE_HIGHLIGHTS, JSON.stringify(highlights));
+      notifyChange();
+    } catch (e) {
+      console.error('Failed to replace note highlights', e);
+    }
+  },
+
+  saveNoteHighlight(highlight: NoteHighlight): NoteHighlight {
+    const now = new Date().toISOString();
+    const normalized: NoteHighlight = {
+      ...highlight,
+      userId: highlight.userId || activeUserId || 'local',
+      createdAt: highlight.createdAt || now,
+      updatedAt: now,
+    };
+    try {
+      const list = this.getNoteHighlights();
+      const idx = list.findIndex((h) => h.id === normalized.id);
+      if (idx !== -1) {
+        list[idx] = normalized;
+      } else {
+        list.unshift(normalized);
+      }
+      setItem(STORAGE_KEYS.NOTE_HIGHLIGHTS, JSON.stringify(list));
+      notifyChange();
+    } catch (e) {
+      console.error('Failed to save highlight', e);
+    }
+    return normalized;
+  },
+
+  deleteNoteHighlight(highlightId: string): void {
+    try {
+      const next = this.getNoteHighlights().filter((h) => h.id !== highlightId);
+      setItem(STORAGE_KEYS.NOTE_HIGHLIGHTS, JSON.stringify(next));
+      notifyChange();
+    } catch (e) {
+      console.error('Failed to delete highlight', e);
+    }
+  },
+
+  getSavedExplanations(noteId?: string): SavedExplanation[] {
+    try {
+      const data = getItem(STORAGE_KEYS.SAVED_EXPLANATIONS);
+      const list: SavedExplanation[] = data ? JSON.parse(data) : [];
+      if (!Array.isArray(list)) return [];
+      const sorted = [...list].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      return noteId ? sorted.filter((e) => e.noteId === noteId) : sorted;
+    } catch {
+      return [];
+    }
+  },
+
+  replaceSavedExplanations(items: SavedExplanation[]): void {
+    try {
+      setItem(STORAGE_KEYS.SAVED_EXPLANATIONS, JSON.stringify(items));
+      notifyChange();
+    } catch (e) {
+      console.error('Failed to replace saved explanations', e);
+    }
+  },
+
+  saveSavedExplanation(item: SavedExplanation): SavedExplanation {
+    const now = new Date().toISOString();
+    const normalized: SavedExplanation = {
+      ...item,
+      userId: item.userId || activeUserId || 'local',
+      createdAt: item.createdAt || now,
+      updatedAt: now,
+    };
+    try {
+      const list = this.getSavedExplanations();
+      const idx = list.findIndex((x) => x.id === normalized.id);
+      if (idx !== -1) {
+        list[idx] = normalized;
+      } else {
+        list.unshift(normalized);
+      }
+      setItem(STORAGE_KEYS.SAVED_EXPLANATIONS, JSON.stringify(list));
+      notifyChange();
+    } catch (e) {
+      console.error('Failed to save explanation', e);
+    }
+    return normalized;
+  },
+
+  deleteSavedExplanation(id: string): void {
+    try {
+      const next = this.getSavedExplanations().filter((x) => x.id !== id);
+      setItem(STORAGE_KEYS.SAVED_EXPLANATIONS, JSON.stringify(next));
+      notifyChange();
+    } catch (e) {
+      console.error('Failed to delete saved explanation', e);
+    }
+  },
+
+  getNoteBookmarks(): string[] {
+    try {
+      const data = getItem(STORAGE_KEYS.NOTE_BOOKMARKS);
+      const parsed = data ? JSON.parse(data) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  },
+
+  setNoteBookmarks(noteIds: string[]): void {
+    try {
+      const unique = Array.from(new Set(noteIds.filter(Boolean)));
+      setItem(STORAGE_KEYS.NOTE_BOOKMARKS, JSON.stringify(unique));
+      notifyChange();
+    } catch {
+      // ignore
+    }
+  },
+
+  toggleNoteBookmarkLocal(noteId: string): boolean {
+    const current = new Set(this.getNoteBookmarks());
+    let nextState = false;
+    if (current.has(noteId)) {
+      current.delete(noteId);
+      nextState = false;
+    } else {
+      current.add(noteId);
+      nextState = true;
+    }
+    this.setNoteBookmarks(Array.from(current));
+    return nextState;
   },
 
   // --- Student Profile ---
@@ -2090,6 +2400,9 @@ Peterson's Solution achieves mutual exclusion for 2 processes using flag array a
       if (data.MOCK_EXAMS) setItem(STORAGE_KEYS.MOCK_EXAMS, JSON.stringify(data.MOCK_EXAMS));
       if (data.TUTOR_CHAT) setItem(STORAGE_KEYS.TUTOR_CHAT, JSON.stringify(data.TUTOR_CHAT));
       if (data.NOTES) setItem(STORAGE_KEYS.NOTES, JSON.stringify(data.NOTES));
+      if (data.NOTE_HIGHLIGHTS) setItem(STORAGE_KEYS.NOTE_HIGHLIGHTS, JSON.stringify(data.NOTE_HIGHLIGHTS));
+      if (data.SAVED_EXPLANATIONS) setItem(STORAGE_KEYS.SAVED_EXPLANATIONS, JSON.stringify(data.SAVED_EXPLANATIONS));
+      if (data.NOTE_BOOKMARKS) setItem(STORAGE_KEYS.NOTE_BOOKMARKS, JSON.stringify(data.NOTE_BOOKMARKS));
       if (data.USER_PROFILE) setItem(STORAGE_KEYS.USER_PROFILE, JSON.stringify(data.USER_PROFILE));
       if (typeof data.PROFILE_AVATAR === 'string') setItem(STORAGE_KEYS.PROFILE_AVATAR, data.PROFILE_AVATAR);
       this.recalculateProgress();

@@ -1,0 +1,714 @@
+# StudyMate AI — Complete Notes Section Upgrade
+
+## Project
+
+**Repository:** https://github.com/kunalsingh342007-eng/StudyMate-AI-Capstone
+
+**Feature:** Transform the existing Notes section into a complete AI-powered study notes and document management system.
+
+Implement these features inside my existing StudyMate AI application. The goal is to make the Notes section useful for college students who want to create notes, import PDFs, organize study material, share notes with classmates, discover public notes, and understand difficult concepts using AI without leaving the document.
+
+## 1. Mandatory Rules Before Coding
+
+First, inspect the complete existing repository.
+
+1. Identify the existing frontend framework, backend, routing, authentication, database or storage, UI components, and AI/Gemini integration.
+2. Locate the current Notes section and understand its existing behavior.
+3. Identify the existing PDF viewer, if any, and determine whether it supports text selection.
+4. Identify the existing user profile, subjects, study planner, AI tutor, and design system.
+5. Reuse existing working components, services, APIs, styles, and database models wherever possible.
+6. Create an implementation plan before modifying files.
+7. Do not replace the project architecture, rebuild the application from scratch, or remove existing features.
+8. Do not assume a particular database, authentication provider, PDF library, or API is installed. Inspect the repository first.
+9. Keep all secret keys on the server. Never expose the Gemini API key or other private credentials in frontend code.
+10. Implement working functionality, not just a static UI mockup.
+
+Maintain compatibility with the existing StudyMate AI application, including the personalized study planner, AI tutor, user profile, and any existing quizzes or dashboard features.
+
+---
+
+# 2. Notes Section: Main Experience
+
+Upgrade the existing Notes section into a clean, modern, student-friendly workspace.
+
+### Main navigation
+
+Organize the Notes experience into these areas:
+
+- **My Notes** — personal notes and imported documents.
+- **Shared With Me** — notes shared with the current user.
+- **Public Notes Library** — publicly published study material.
+- **Saved Explanations** — AI explanations and important passages saved by the user.
+- **Recently Opened** — recently viewed notes and PDFs.
+
+Use the existing navigation and design system where practical. If adding a new navigation structure, ensure it works well on desktop, tablet, and mobile.
+
+### Notes dashboard
+
+Include:
+
+- Search across notes, titles, subjects, and available document text.
+- Filter by subject, tags, document type, visibility, and date.
+- Sort by recently edited, recently opened, title, and creation date.
+- Grid and list views.
+- Create Note and Import PDF actions.
+- Recent documents and pinned notes.
+- Clear loading, empty, error, and success states.
+
+Keep the UI simple, polished, responsive, and consistent with the existing application. Avoid unnecessary cards, excessive gradients, and clutter.
+
+---
+
+# 3. Personal Notes Creation and Editing
+
+Students must be able to create and manage their own notes.
+
+### Required features
+
+- Create a note with a title and rich-text content.
+- Edit existing notes.
+- Autosave changes, with a visible saving/saved/error status.
+- Support headings, paragraphs, bold, italic, bullet lists, numbered lists, and code or formula blocks where appropriate.
+- Add subjects, tags, and optional descriptions.
+- Pin or favorite important notes.
+- Duplicate a note.
+- Rename, archive, restore, and delete notes.
+- Confirm destructive actions.
+- Search and filter personal notes.
+- Track creation and modification timestamps.
+- Preserve formatting after saving and reopening.
+- Support useful keyboard shortcuts without interfering with browser or accessibility shortcuts.
+
+Use the current user's existing profile and subject data when available. Do not create duplicate profile or subject systems unnecessarily.
+
+### Privacy
+
+New notes must be **private by default**.
+
+Only the owner should be able to read, edit, delete, share, or publish their private notes unless explicit permissions allow otherwise.
+
+---
+
+# 4. PDF Import and Document Management
+
+Students should be able to add PDFs from multiple sources.
+
+## A. Upload a PDF from the device
+
+Allow users to:
+
+- Select a PDF from their device.
+- Validate the file type and size.
+- View upload progress and errors.
+- Add a document title, subject, and tags.
+- Open the PDF in an integrated reader.
+- Rename, organize, and remove their imported documents.
+
+Validate file content on the server rather than relying only on the filename or browser checks. Apply appropriate file-size limits and safe storage practices.
+
+## B. Import PDFs from Google Drive
+
+Integrate Google Drive using the official Google Picker and OAuth flow where appropriate.
+
+Requirements:
+
+1. Let the user connect or authorize Google Drive when necessary.
+2. Open the Google Picker so the user can select an eligible PDF.
+3. Use the minimum necessary OAuth scopes.
+4. Handle consent cancellation, expired authorization, inaccessible files, and API errors.
+5. Clearly explain whether the app is linking to the original Drive file or importing a separate copy.
+6. Do not request broad Drive access when narrower permissions are sufficient.
+7. Do not expose OAuth secrets or tokens in frontend logs.
+8. Follow Google's current integration requirements and supported APIs.
+
+Do not silently copy, publish, or change permissions on a user's Drive files.
+
+If full Drive integration requires credentials or configuration that are not available, implement the appropriate integration structure, document the required environment variables and Google Cloud setup, and provide a clear configuration status. Never pretend the integration is connected when it is not.
+
+## C. Find publicly accessible study PDFs
+
+Add a **Discover Study Materials** feature that helps students find relevant public resources, such as:
+
+- University and college notes.
+- Course syllabi.
+- Subject reference material.
+- Publicly available previous-year question papers.
+- Official educational documents.
+
+Requirements:
+
+- Use a suitable, currently supported search provider or official source.
+- Search by subject, topic, course, institution, and document type.
+- Display the source title, provider, URL, and available metadata.
+- Prefer official university, institutional, and legally accessible resources.
+- Clearly label external resources.
+- Allow users to save an external PDF link to My Notes.
+- Where permitted, let users import an accessible PDF into their private collection.
+
+Distinguish between saving a link and importing a file. A public URL does not automatically grant permission to reproduce or redistribute the document.
+
+Do not scrape restricted websites, bypass access controls, or assume that every PDF found online may be republished. If a search API requires credentials, document the setup and use a supported integration rather than inventing search results.
+
+---
+
+# 5. Integrated PDF Reader
+
+Users should be able to read PDFs without leaving StudyMate AI.
+
+Implement or improve the existing PDF reader rather than adding a second viewer unnecessarily.
+
+### Reader requirements
+
+- Page navigation and page numbers.
+- Zoom in and out.
+- Fit-to-width where supported.
+- Full-screen mode where practical.
+- Text selection and copying when permitted.
+- Search text within the PDF.
+- Loading and error states.
+- Responsive behavior on mobile and desktop.
+- A document outline or table of contents when available.
+- A way to return to the Notes dashboard without losing the current reading position.
+- Preserve reading position when reopening a document, where practical.
+
+### Text-based and scanned PDFs
+
+Use the existing PDF library if it meets the requirements. Otherwise, select an appropriate maintained PDF library compatible with the current project.
+
+Text-based PDFs should support text selection.
+
+Scanned PDFs may contain only page images. Detect this limitation and, if feasible, provide an OCR-based workflow. Do not claim that text selection or AI explanations work on scanned pages unless the text has actually been extracted.
+
+If OCR is unavailable, explain that the document needs OCR before selected-text AI features can work.
+
+---
+
+# 6. Highlight Text → Ask AI (Core Feature)
+
+This is one of the most important features.
+
+A student should be able to highlight a difficult line, paragraph, definition, formula, or concept directly inside a personal note or supported PDF and ask AI to explain it immediately.
+
+The student should not need to copy the selected text manually or navigate to a separate chatbot.
+
+## A. Text selection
+
+Support selection in:
+
+- The rich-text personal note editor or note reading view.
+- Text-based PDFs in the integrated PDF reader.
+
+When the user selects a meaningful passage, display a small contextual toolbar near the selection.
+
+Possible actions:
+
+- **Explain**
+- **Explain in Hinglish**
+- **Give an Example**
+- **Summarize**
+- **Make It Simpler**
+- **Create Practice Questions**
+- **Ask a Follow-up**
+
+On smaller screens, show an accessible compact toolbar or bottom sheet rather than placing controls outside the visible screen.
+
+Do not open the toolbar when the selection is empty or contains only irrelevant whitespace.
+
+## B. AI explanation panel
+
+When the user selects Explain or another action, open an AI explanation panel beside the document on desktop, or a suitable bottom sheet or panel on mobile.
+
+The original document must remain accessible.
+
+Display:
+
+- The selected text.
+- The selected action.
+- The AI-generated explanation.
+- A loading state.
+- Retry behavior for recoverable failures.
+- A clear error message when the request fails.
+- Follow-up questions related to the selected passage.
+- A way to close the panel and return to reading.
+
+The user must be able to continue reading while the explanation is visible.
+
+## C. Context-aware AI
+
+Use the existing Gemini integration and backend wherever possible.
+
+Send only the context needed for the task:
+
+- Selected text.
+- A small amount of relevant surrounding text, if available.
+- Note or document title.
+- Subject or topic, if known.
+- PDF page number or document location, when available.
+- Selected action and preferred language.
+
+Do not send the entire PDF or the user's complete notes by default. Provide additional context only when needed and authorized.
+
+### Explanation behavior
+
+For **Explain**:
+- Explain the concept accurately and clearly.
+- Define difficult terms.
+- Break complex ideas into understandable steps.
+- Use a relevant example where helpful.
+
+For **Explain in Hinglish**:
+- Use natural, student-friendly Hinglish.
+- Preserve important technical terms in English.
+- Explain the meaning instead of merely translating words.
+- Use examples that help with understanding and exam preparation.
+
+For **Give an Example**:
+- Give a relevant, easy-to-understand example.
+- Explain how it connects to the selected passage.
+
+For **Summarize**:
+- Reduce the passage to its main points without losing important meaning.
+
+For **Make It Simpler**:
+- Explain the same idea using simpler vocabulary and shorter steps.
+
+For **Create Practice Questions**:
+- Generate a small set of questions from the selected passage.
+- Include answers or revealable solutions where appropriate.
+- Do not fabricate facts that are not supported by the source.
+
+### Follow-up conversation
+
+Allow students to ask follow-up questions about the selected passage, such as:
+
+- “Explain this with another example.”
+- “Why does this happen?”
+- “Explain it for my semester exam.”
+- “Give me a short answer I can revise later.”
+
+Maintain the selected passage and relevant conversation context during the active explanation session. Provide a way to start a fresh explanation for another selection.
+
+The AI must clearly distinguish between what the document says and any additional explanation or inference it provides.
+
+## D. Selection handling
+
+- Handle multiline text selections.
+- Avoid accidental toolbar activation when users click without selecting text.
+- Preserve selection context while the AI panel opens.
+- Support text selection in the PDF viewer's actual text layer, not only in the rendered page image.
+- Handle selections near page boundaries.
+- Show the page number for PDF selections.
+- Enforce reasonable input limits and handle oversized selections gracefully.
+- If a selection cannot be retrieved reliably, explain the limitation instead of sending unrelated text.
+
+## E. Save an explanation
+
+Allow the user to save a useful AI explanation to **Saved Explanations**.
+
+Store, where supported by the existing architecture:
+
+- Explanation title.
+- Selected text.
+- AI explanation.
+- Action type.
+- Source note or document ID.
+- PDF page number or note location, when available.
+- Subject and tags.
+- Creation timestamp.
+
+Saved explanations must be private by default and accessible only to their owner unless the owner explicitly shares them.
+
+Users should be able to reopen, search, organize, and delete their saved explanations.
+
+---
+
+# 7. Persistent Highlights and Annotations
+
+Allow users to highlight important passages and attach optional personal annotations.
+
+Required capabilities:
+
+- Create and remove a highlight.
+- Choose from a small, accessible set of highlight colors.
+- Add a comment or personal explanation to a highlight.
+- Attach an AI explanation to a saved highlight.
+- Reopen the associated explanation later.
+- View a list of saved highlights for a note or PDF.
+
+For PDF documents, anchor annotations to document text and page information where possible. Do not rely only on absolute screen coordinates because zooming, resizing, or changing the viewport can move the highlight.
+
+For text notes, use stable content positions or an appropriate text-anchor strategy. Handle edits gracefully when the original selected text changes or disappears.
+
+Annotations and highlights should remain private unless explicitly shared or published with an authorized document.
+
+---
+
+# 8. Sharing Notes With Selected People
+
+Users must be able to share personal notes with specific people without making the notes public.
+
+Implement sharing using the project's existing account and authentication system.
+
+### Sharing workflow
+
+1. The owner opens a note or document.
+2. Selects **Share**.
+3. Searches for eligible users using an appropriate privacy-preserving method.
+4. Selects recipients.
+5. Chooses their permission level.
+6. Confirms the share.
+7. The recipient can access the shared note through Shared With Me.
+
+### Permission levels
+
+Support, where compatible with the existing architecture:
+
+- **Viewer** — can read the shared note.
+- **Editor** — can edit the note, if collaborative editing is supported.
+- **Remove access** — owner can revoke access.
+
+If collaborative editing is not implemented, do not pretend it is supported. Implement reliable view-only sharing first and document the remaining work.
+
+### Optional share links
+
+If share links are implemented:
+
+- Require an explicit action to create them.
+- Provide revocation and expiration options where practical.
+- Make link permissions clear.
+- Never expose private notes through guessable or sequential IDs.
+- Avoid making a note public simply because the owner shared it with one person.
+
+### Backend security
+
+All permission checks must be enforced on the server. Hiding a note in the frontend is not sufficient.
+
+Only the owner or an appropriately authorized user should be able to change permissions, access protected content, or revoke sharing.
+
+---
+
+# 9. Public Notes Library
+
+Create a separate Public Notes Library where users can discover and access study material that owners have deliberately published.
+
+### Publishing workflow
+
+A private note must never become public automatically.
+
+The owner must explicitly choose **Publish to Public Library**, review the visibility information, and confirm publication.
+
+Before publication, explain that the note and the content included in the publication may be visible to other users.
+
+### Public library features
+
+- Search by note title and topic.
+- Filter by subject, tags, document type, and author where appropriate.
+- Sort by recently published and title.
+- Open published notes in a reader.
+- Bookmark or save useful public notes to a personal collection.
+- Show publication date and available metadata.
+- Provide a report option for inappropriate, misleading, or unauthorized material.
+- Allow the owner to unpublish their notes.
+- Show a clear status such as Private, Shared, or Public.
+
+Only notes intentionally published by their owners should appear in the Public Notes Library.
+
+### Feedback and community features
+
+Where appropriate, add:
+
+- Helpful/not helpful feedback.
+- Optional descriptive metadata.
+- Moderation or reporting workflows.
+- Duplicate or spam reporting.
+
+Prevent users from modifying notes they do not own. Add moderation capabilities only if there is a real backend workflow; do not create decorative controls that do nothing.
+
+### Copyright and ownership
+
+Do not assume that a user may publicly republish every PDF they can access.
+
+For imported documents, especially copyrighted books, paid course material, and restricted academic resources, distinguish personal use from public redistribution. Require appropriate permission before public publication of imported material where necessary.
+
+---
+
+# 10. Note and Document Visibility Model
+
+Implement a clear, consistent visibility model:
+
+- **Private:** visible only to the owner.
+- **Shared:** accessible to explicitly authorized recipients.
+- **Public:** intentionally published and discoverable in the Public Notes Library.
+
+These states are distinct.
+
+A private note must not appear in public searches. A shared note must not be visible to unrelated users. Unpublishing or revoking access must take effect on the backend.
+
+Design the database model and API around the actual existing project architecture. Use ownership, permissions, and visibility checks on every relevant read, update, delete, download, and share operation.
+
+Do not rely on frontend-only filtering for access control.
+
+---
+
+# 11. AI Study Assistance From Notes
+
+Where practical, connect Notes to the existing AI tutor and study planner.
+
+Useful capabilities:
+
+- Explain selected passages.
+- Generate revision summaries.
+- Create flashcards from a selected passage.
+- Generate practice questions from notes.
+- Identify key definitions and concepts.
+- Create a revision checklist from a note.
+- Save useful AI-generated study material.
+
+These should be contextual actions, not a separate, cluttered dashboard.
+
+For every AI feature:
+- Reuse the existing AI backend.
+- Validate input and output.
+- Handle rate limits and provider errors.
+- Keep API credentials on the server.
+- Do not claim that AI-generated information is guaranteed to be correct.
+- Keep generated explanations private by default.
+- Avoid unnecessary requests and excessive token usage.
+
+Do not generate every possible study artifact automatically when a student opens a note. Let the student choose the action.
+
+---
+
+# 12. Backend, Database, and API Requirements
+
+Inspect the existing backend and storage architecture before choosing an implementation.
+
+Add or extend models and API endpoints only as necessary.
+
+The data model should represent the following concepts, using names appropriate to the existing project:
+
+- Notes.
+- Imported documents and source metadata.
+- Note subjects and tags.
+- Document visibility and ownership.
+- Sharing permissions.
+- Public publication status.
+- Bookmarks.
+- Saved AI explanations.
+- Text highlights and annotations.
+- Optional reporting and feedback.
+
+Use stable IDs, timestamps, appropriate indexes, and validation.
+
+### API behavior
+
+For each operation, verify the authenticated user's identity and permission to access the relevant resource.
+
+Implement proper error handling for:
+- Unauthorized access.
+- Missing documents.
+- Invalid inputs.
+- File upload failures.
+- Expired external authorization.
+- AI provider errors.
+- Rate limits.
+- Conflicting or outdated edits.
+- Unsupported document types.
+
+Avoid unnecessary duplicate endpoints or redundant database structures. Follow existing naming, validation, error-response, and logging conventions.
+
+If the project has no suitable persistent database, explain the trade-offs and implement the smallest compatible persistence solution rather than silently introducing a large new stack.
+
+---
+
+# 13. Security, Privacy, and Reliability
+
+Security is a core requirement, not an optional future improvement.
+
+- Authenticate protected requests.
+- Enforce ownership and permissions on the backend.
+- Validate and sanitize user-controlled inputs.
+- Apply secure upload limits and validate uploaded files.
+- Use safe storage for private documents.
+- Avoid exposing private file URLs or credentials.
+- Prevent insecure direct object reference vulnerabilities.
+- Do not include private note content in public search results.
+- Do not log complete private notes or document contents unnecessarily.
+- Treat uploaded documents and their text as untrusted input to AI.
+- Prevent instructions embedded inside a document from overriding system-level AI behavior.
+- Do not let a document's content authorize actions, access other users' data, or change permissions.
+- Keep external Drive authorization limited to the access the user has approved.
+- Make deletion, unpublishing, and access revocation behavior clear and reliable.
+- Follow existing privacy and data-retention practices.
+
+If a feature depends on external credentials, show a useful setup message rather than exposing secrets or failing silently.
+
+---
+
+# 14. UI/UX Quality Requirements
+
+Keep the Notes section visually consistent with the existing StudyMate AI design.
+
+The interface should feel like a finished study application, not an AI-generated collection of unrelated cards.
+
+### Desktop
+
+Use a practical layout with:
+
+- Notes navigation or sidebar.
+- Search and filters.
+- A central note editor or PDF reader.
+- An optional contextual AI explanation panel.
+
+The AI panel should open only when needed and should not permanently squeeze the document into an unusable space.
+
+### Mobile
+
+- Use a responsive layout.
+- Keep selection toolbars and menus inside the visible screen.
+- Present the AI explanation in an accessible bottom sheet or full-width panel.
+- Ensure touch targets are comfortable.
+- Prevent horizontal overflow.
+- Preserve note editing and PDF reading usability.
+
+### Accessibility
+
+- Use semantic controls and accessible labels.
+- Support keyboard navigation.
+- Provide visible focus states.
+- Maintain sufficient contrast.
+- Do not rely on color alone to communicate privacy or permission status.
+- Respect reduced-motion preferences where applicable.
+
+Provide meaningful loading, empty, success, and failure states for all important actions.
+
+---
+
+# 15. Implementation Milestones
+
+Implement in the following order so existing features remain stable.
+
+## Milestone 1 — Inspect and stabilize
+
+- Audit the repository and existing Notes section.
+- Identify reusable components and services.
+- Document the current architecture.
+- Create a concise implementation plan.
+- Identify required external credentials and dependencies.
+- Avoid unrelated refactoring.
+
+## Milestone 2 — Personal Notes
+
+- Improve create, edit, autosave, search, tags, subjects, and organization.
+- Add or improve the integrated PDF reader.
+- Support local PDF uploads.
+- Establish private-by-default document behavior.
+- Verify persistence after refresh and re-login where applicable.
+
+## Milestone 3 — Highlight to Ask AI
+
+- Add text selection to ordinary notes.
+- Implement the contextual toolbar.
+- Connect Explain and Explain in Hinglish to the existing AI backend.
+- Add the contextual AI panel and follow-up questions.
+- Save useful explanations.
+- Verify authentication and privacy.
+
+This milestone should be functional before moving to advanced integrations.
+
+## Milestone 4 — PDF AI assistance and annotations
+
+- Support PDF text selection.
+- Pass selected text and page context to the AI backend.
+- Add saved highlights and annotations.
+- Handle scanned PDFs and OCR limitations honestly.
+- Test selection and reading on desktop and mobile.
+
+## Milestone 5 — Sharing and Public Notes Library
+
+- Add visibility states.
+- Implement selected-user sharing.
+- Enforce permissions on the backend.
+- Add explicit public publishing and unpublishing.
+- Implement public search, filters, and bookmarks.
+- Add reporting where a functional moderation workflow is feasible.
+
+## Milestone 6 — Google Drive and external PDF discovery
+
+- Integrate Google Picker and appropriate OAuth permissions.
+- Import or link selected Drive PDFs with clear behavior.
+- Add a configurable external study-material search provider.
+- Display source attribution and respect access restrictions.
+- Test missing credentials and authorization failures.
+
+## Milestone 7 — Final polish and regression testing
+
+- Improve responsive behavior and accessibility.
+- Check empty, loading, and error states.
+- Test the full Notes workflow.
+- Run available tests, linting, type checks, and production build.
+- Fix regressions caused by the changes.
+
+Do not skip earlier milestone requirements just to make the interface look complete.
+
+---
+
+# 16. Acceptance Criteria
+
+The work is complete only when the implemented features have been verified against the actual application.
+
+### Personal notes
+- Users can create, edit, save, reopen, search, organize, and delete their own notes.
+- Notes remain private by default.
+- Saved content survives refresh and appropriate reauthentication.
+
+### PDF documents
+- Users can upload and read supported PDFs.
+- The reader supports text search and text selection where the PDF contains selectable text.
+- Google Drive integration works when correctly configured.
+- External PDF discovery displays real results from a configured provider.
+
+### Highlight to Ask AI
+- Selecting a passage in a text note opens a contextual toolbar.
+- Selecting a passage in a supported PDF opens the same kind of toolbar.
+- Explain and Explain in Hinglish return contextual AI responses.
+- The original document remains accessible while the explanation is open.
+- Follow-up questions use the correct selected passage.
+- Students can save and reopen explanations.
+
+### Sharing and public library
+- Selected recipients can access shared notes according to their permissions.
+- Unauthorized users cannot access private or restricted documents through direct API requests.
+- Only intentionally published notes appear in the public library.
+- Owners can revoke sharing or unpublish their notes.
+- Bookmarks do not grant edit permissions.
+
+### Quality
+- No existing StudyMate AI feature is unintentionally removed.
+- The UI works on desktop and mobile.
+- Errors are handled clearly.
+- Tests, linting, and builds are run where supported.
+- Results are reported honestly.
+
+---
+
+# 17. Final Delivery Report
+
+After implementation, provide a concise report containing:
+
+1. Features completed.
+2. Features partially completed and why.
+3. Files created or modified.
+4. Database changes or migrations.
+5. New dependencies and why they were necessary.
+6. Environment variables and external credentials required.
+7. Google Cloud and Drive configuration steps, if applicable.
+8. Any limitations around scanned PDFs, OCR, or external search.
+9. Tests, linting, and build commands actually executed, with their results.
+10. Known issues and recommended next steps.
+
+Do not report a feature as working unless it has been implemented and verified. Do not invent test results.
+
+Do not commit, push, or deploy changes unless explicitly authorized.
+
+**Final objective:** Build a complete, secure, polished Notes experience in the existing StudyMate AI application, where students can manage private notes and PDFs, share selected material, discover public resources, and highlight any difficult passage to get an immediate AI explanation without leaving their notes.

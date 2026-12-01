@@ -501,16 +501,204 @@ export interface UserPreferences {
   studyReminders?: boolean;
 }
 
+export type NoteSourceType = 'note' | 'pdf_upload' | 'pdf_drive' | 'pdf_external';
+export type NoteVisibility = 'private' | 'shared' | 'public';
+export type NoteHighlightColor = 'amber' | 'teal' | 'lime' | 'rose' | 'sky';
+export type NoteAIAction =
+  | 'explain'
+  | 'hinglish'
+  | 'example'
+  | 'summarize'
+  | 'simplify'
+  | 'practice_questions'
+  | 'follow_up';
+
+export interface NotePdfMetadata {
+  fileId?: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes?: number;
+  pageCount?: number;
+  lastReadPage?: number;
+  isScanned?: boolean;
+  driveFileId?: string;
+  driveWebViewLink?: string;
+  externalUrl?: string;
+  storageMode: 'server' | 'drive_link' | 'external_link';
+  copyrightConfirmed?: boolean;
+}
+
 export interface StudyNote {
   id: string;
+  ownerId?: string;
+  ownerDisplayName?: string;
   title: string;
+  description?: string;
   subject: string;
   topic?: string;
   content: string;
   tags: string[];
   isPinned: boolean;
+  isFavorite?: boolean;
+  isArchived?: boolean;
+  sourceType?: NoteSourceType;
+  visibility?: NoteVisibility;
+  sharedWithUids?: string[];
+  sharedPermission?: 'view';
+  pdfMetadata?: NotePdfMetadata;
+  bookmarkCount?: number;
+  helpfulCount?: number;
+  notHelpfulCount?: number;
+  publishedAt?: string;
+  lastOpenedAt?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface NoteHighlight {
+  id: string;
+  noteId: string;
+  userId: string;
+  sourceType: 'note' | 'pdf';
+  selectedText: string;
+  pageNumber?: number;
+  startOffset?: number;
+  endOffset?: number;
+  contextBefore?: string;
+  contextAfter?: string;
+  occurrenceIndex?: number;
+  color: NoteHighlightColor;
+  comment?: string;
+  savedExplanationId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface NoteAIChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: string;
+}
+
+export interface SavedExplanation {
+  id: string;
+  userId: string;
+  noteId: string;
+  noteTitle: string;
+  subject: string;
+  sourceType: 'note' | 'pdf';
+  pageNumber?: number;
+  selectedPassage: string;
+  actionType: NoteAIAction;
+  fromDocument: string;
+  aiExplanation: string;
+  keyTakeaways: string[];
+  practiceQuestions?: {
+    question: string;
+    hint: string;
+    answer: string;
+  }[];
+  followUpHistory?: NoteAIChatMessage[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface NoteShareInvite {
+  id: string;
+  noteId: string;
+  ownerId: string;
+  recipientUid: string;
+  recipientDisplayName: string;
+  permission: 'view';
+  createdAt: string;
+}
+
+export interface NoteShareLink {
+  token: string;
+  noteId: string;
+  ownerId: string;
+  permission: 'view';
+  revoked: boolean;
+  expiresAt?: string;
+  createdAt: string;
+}
+
+export interface NoteFeedbackRecord {
+  noteId: string;
+  userId: string;
+  vote: 'helpful' | 'not_helpful';
+  updatedAt: string;
+}
+
+export type NoteReportReason = 'inaccurate' | 'copyright' | 'spam' | 'inappropriate' | 'other';
+
+export interface NoteReport {
+  id: string;
+  noteId: string;
+  noteTitle: string;
+  reporterUid: string;
+  reason: NoteReportReason;
+  details?: string;
+  status: 'submitted';
+  createdAt: string;
+}
+
+export type NoteStudyPackMode =
+  | 'summary'
+  | 'flashcards'
+  | 'practice_questions'
+  | 'key_definitions'
+  | 'revision_checklist';
+
+export interface NoteStudyPack {
+  mode: NoteStudyPackMode;
+  summary?: string;
+  keyDefinitions?: { term: string; definition: string }[];
+  revisionChecklist?: string[];
+  flashcards?: { front: string; back: string; hint?: string }[];
+  practiceQuestions?: { question: string; hint: string; answer: string }[];
+  generatedAt: string;
+}
+
+export interface NoteAIAssistRequest {
+  action: NoteAIAction;
+  selectedText: string;
+  surroundingContext?: string;
+  noteTitle: string;
+  subject: string;
+  sourceType: 'note' | 'pdf';
+  pageNumber?: number;
+  followUpQuestion?: string;
+  history?: { role: 'user' | 'assistant'; content: string }[];
+}
+
+export interface NoteAIAssistResponse {
+  action: NoteAIAction;
+  fromDocument: string;
+  aiExplanation: string;
+  keyTakeaways: string[];
+  practiceQuestions?: {
+    question: string;
+    hint: string;
+    answer: string;
+  }[];
+  suggestedFollowUps?: string[];
+  groundingNote: string;
+}
+
+export interface DiscoveredStudyResource {
+  id: string;
+  title: string;
+  authors: string[];
+  year?: number;
+  subjectOrTopic?: string;
+  abstractSnippet?: string;
+  pdfUrl?: string;
+  landingUrl?: string;
+  sourceProvider: 'OpenAlex' | 'arXiv';
+  license?: string;
+  isOpenAccess: boolean;
 }
 
 export interface AcademicBoardRecord {

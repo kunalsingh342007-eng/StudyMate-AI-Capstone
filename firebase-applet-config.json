@@ -1,10 +1,11 @@
 {
-  "projectId": "studymate-ai-c3f25",
-  "appId": "1:859209390665:web:d67fe3625b59abe045fd98",
-  "apiKey": "AIzaSyCQxFyN9rYDrP4XITblVi8lTUKB517RgAc",
-  "authDomain": "studymate-ai-c3f25.firebaseapp.com",
-  "firestoreDatabaseId": "(default)",
-  "storageBucket": "studymate-ai-c3f25.firebasestorage.app",
-  "messagingSenderId": "859209390665",
-  "measurementId": ""
+  "projectId": "gen-lang-client-0897998807",
+  "appId": "1:509029829672:web:ebda205aa0c0828454f91d",
+  "apiKey": "AIzaSyC5vCdkXsXfrMbFaGHk5MHJilei3o88k8Y",
+  "authDomain": "gen-lang-client-0897998807.firebaseapp.com",
+  "storageBucket": "gen-lang-client-0897998807.firebasestorage.app",
+  "messagingSenderId": "509029829672",
+  "measurementId": "",
+  "oAuthClientId": "509029829672-s27vvflbtpob4789e54c3b51t1gevfik.apps.googleusercontent.com",
+  "recaptchaSiteKey": ""
 }

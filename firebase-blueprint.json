@@ -336,6 +336,131 @@
         "completedAt": { "type": "string" }
       },
       "required": ["id", "topic", "actualMinutes", "date", "completedAt"]
+    },
+    "StudyNote": {
+      "title": "StudyNote",
+      "description": "Personal, shared, or published study note or PDF reference owned by a student.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerId": { "type": "string" },
+        "ownerDisplayName": { "type": "string", "maxLength": 120 },
+        "title": { "type": "string", "maxLength": 240 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "subject": { "type": "string", "maxLength": 120 },
+        "topic": { "type": "string", "maxLength": 200 },
+        "content": { "type": "string", "maxLength": 150000 },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "isPinned": { "type": "boolean" },
+        "isFavorite": { "type": "boolean" },
+        "isArchived": { "type": "boolean" },
+        "sourceType": { "type": "string", "enum": ["note", "pdf_upload", "pdf_drive", "pdf_external"] },
+        "visibility": { "type": "string", "enum": ["private", "shared", "public"] },
+        "sharedWithUids": { "type": "array", "items": { "type": "string" } },
+        "sharedPermission": { "type": "string", "enum": ["view"] },
+        "pdfMetadata": { "type": "object" },
+        "bookmarkCount": { "type": "number" },
+        "helpfulCount": { "type": "number" },
+        "notHelpfulCount": { "type": "number" },
+        "publishedAt": { "type": "string" },
+        "lastOpenedAt": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "title", "subject", "createdAt", "updatedAt"]
+    },
+    "NoteHighlight": {
+      "title": "NoteHighlight",
+      "description": "User-created highlight and optional annotation anchored to a note or PDF page.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_-]+$" },
+        "noteId": { "type": "string" },
+        "userId": { "type": "string" },
+        "sourceType": { "type": "string", "enum": ["note", "pdf"] },
+        "selectedText": { "type": "string", "maxLength": 4000 },
+        "pageNumber": { "type": "number" },
+        "startOffset": { "type": "number" },
+        "endOffset": { "type": "number" },
+        "color": { "type": "string", "enum": ["amber", "teal", "lime", "rose", "sky"] },
+        "comment": { "type": "string", "maxLength": 2000 },
+        "savedExplanationId": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "noteId", "userId", "selectedText", "color"]
+    },
+    "SavedExplanation": {
+      "title": "SavedExplanation",
+      "description": "Private AI passage explanation saved by a user and linked to its source note or PDF.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_-]+$" },
+        "userId": { "type": "string" },
+        "noteId": { "type": "string" },
+        "noteTitle": { "type": "string", "maxLength": 240 },
+        "subject": { "type": "string", "maxLength": 120 },
+        "sourceType": { "type": "string", "enum": ["note", "pdf"] },
+        "pageNumber": { "type": "number" },
+        "selectedPassage": { "type": "string", "maxLength": 4000 },
+        "actionType": { "type": "string" },
+        "fromDocument": { "type": "string", "maxLength": 4000 },
+        "aiExplanation": { "type": "string", "maxLength": 20000 },
+        "keyTakeaways": { "type": "array", "items": { "type": "string" } },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "userId", "noteId", "selectedPassage", "aiExplanation"]
+    },
+    "NoteBookmark": {
+      "title": "NoteBookmark",
+      "description": "Private user bookmark referencing a published public note.",
+      "type": "object",
+      "properties": {
+        "noteId": { "type": "string" },
+        "userId": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["noteId", "userId"]
+    },
+    "NoteFeedback": {
+      "title": "NoteFeedback",
+      "description": "User helpful/not helpful vote for a public note.",
+      "type": "object",
+      "properties": {
+        "noteId": { "type": "string" },
+        "userId": { "type": "string" },
+        "vote": { "type": "string", "enum": ["helpful", "not_helpful"] },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["noteId", "userId", "vote"]
+    },
+    "NoteReport": {
+      "title": "NoteReport",
+      "description": "Submitted moderation/copyright report for a shared or public note.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "noteId": { "type": "string" },
+        "noteTitle": { "type": "string", "maxLength": 240 },
+        "reporterUid": { "type": "string" },
+        "reason": { "type": "string", "enum": ["inaccurate", "copyright", "spam", "inappropriate", "other"] },
+        "details": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "enum": ["submitted"] },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "noteId", "reporterUid", "reason", "status"]
+    },
+    "UserEmailLookup": {
+      "title": "UserEmailLookup",
+      "description": "Privacy-preserving hashed-email directory entry storing only UID and non-PII displayName.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["uid", "displayName"]
     }
   },
   "firestore": {
@@ -380,6 +505,55 @@
         "$ref": "#/entities/StudySession"
       },
       "description": "Focus study sessions with exact timestamps and focused duration."
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": {
+        "$ref": "#/entities/StudyNote"
+      },
+      "description": "Owner-only mirror of personal study notes."
+    },
+    "/users/{userId}/noteHighlights/{highlightId}": {
+      "schema": {
+        "$ref": "#/entities/NoteHighlight"
+      },
+      "description": "Private user highlights and annotations."
+    },
+    "/users/{userId}/savedExplanations/{explanationId}": {
+      "schema": {
+        "$ref": "#/entities/SavedExplanation"
+      },
+      "description": "Private user saved AI explanations linked to notes and PDFs."
+    },
+    "/users/{userId}/noteBookmarks/{noteId}": {
+      "schema": {
+        "$ref": "#/entities/NoteBookmark"
+      },
+      "description": "Private bookmarks to public library notes."
+    },
+    "/studyNotes/{noteId}": {
+      "schema": {
+        "$ref": "#/entities/StudyNote"
+      },
+      "description": "Authoritative study notes collection enforcing private/shared/public access control."
+    },
+    "/studyNotes/{noteId}/feedback/{userId}": {
+      "schema": {
+        "$ref": "#/entities/NoteFeedback"
+      },
+      "description": "Authenticated user feedback votes for public notes."
+    },
+    "/noteReports/{reportId}": {
+      "schema": {
+        "$ref": "#/entities/NoteReport"
+      },
+      "description": "Moderation reports submitted by signed-in users."
+    },
+    "/userEmailLookup/{emailHash}": {
+      "schema": {
+        "$ref": "#/entities/UserEmailLookup"
+      },
+      "description": "Non-enumerable exact-get lookup mapping SHA-256 email hash to UID and display name."
     }
   }
 }
+

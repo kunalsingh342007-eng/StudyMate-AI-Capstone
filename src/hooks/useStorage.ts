@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { StorageService } from '../services/storage/storageService';
 import { auth } from '../services/firebase/firebase';
 import { FirestoreService } from '../services/firebase/firestoreService';
+import { ApiClient } from '../services/api/apiClient';
 import {
   StudyPlan,
   UserPreferences,
@@ -19,6 +20,8 @@ import {
   MockExamSession,
   TutorMessage,
   StudyNote,
+  NoteHighlight,
+  SavedExplanation,
   UserProfile,
   StudySubject,
   DailyTask,
@@ -48,6 +51,11 @@ export function useStorage() {
   const [mockExams, setMockExamsState] = useState<MockExamSession[]>(() => StorageService.getMockExams());
   const [tutorMessages, setTutorMessagesState] = useState<TutorMessage[]>(() => StorageService.getTutorMessages());
   const [notes, setNotesState] = useState<StudyNote[]>(() => StorageService.getNotes());
+  const [noteHighlights, setNoteHighlightsState] = useState<NoteHighlight[]>(() => StorageService.getNoteHighlights());
+  const [savedExplanations, setSavedExplanationsState] = useState<SavedExplanation[]>(() =>
+    StorageService.getSavedExplanations()
+  );
+  const [noteBookmarks, setNoteBookmarksState] = useState<string[]>(() => StorageService.getNoteBookmarks());
   const [userProfile, setUserProfileState] = useState<UserProfile>(() => StorageService.getUserProfile());
 
   const syncFromStorage = useCallback(() => {
@@ -70,6 +78,9 @@ export function useStorage() {
     setMockExamsState(StorageService.getMockExams());
     setTutorMessagesState(StorageService.getTutorMessages());
     setNotesState(StorageService.getNotes());
+    setNoteHighlightsState(StorageService.getNoteHighlights());
+    setSavedExplanationsState(StorageService.getSavedExplanations());
+    setNoteBookmarksState(StorageService.getNoteBookmarks());
     setUserProfileState(StorageService.getUserProfile());
   }, []);
 
@@ -306,15 +317,152 @@ export function useStorage() {
   }, []);
 
   const saveNote = useCallback((note: StudyNote) => {
-    StorageService.saveNote(note);
+    const uid = auth?.currentUser?.uid;
+    const profile = StorageService.getUserProfile();
+    const displayName =
+      profile.preferredName ||
+      profile.name ||
+      auth?.currentUser?.displayName ||
+      auth?.currentUser?.email?.split('@')[0] ||
+      'Student';
+    const enriched: StudyNote = {
+      ...note,
+      ownerId: note.ownerId || uid || 'local',
+      ownerDisplayName: note.ownerDisplayName || displayName,
+    };
+    const saved = StorageService.saveNote(enriched);
+    if (uid) {
+      FirestoreService.saveNote(uid, saved).catch(() => {});
+      ApiClient.upsertWorkspaceNote(saved).catch(() => {});
+    }
+    return saved;
   }, []);
 
   const deleteNote = useCallback((id: string) => {
+    const target = StorageService.getNotes().find((n) => n.id === id);
     StorageService.deleteNote(id);
+    const uid = auth?.currentUser?.uid;
+    if (uid) {
+      FirestoreService.deleteNote(uid, id).catch(() => {});
+      ApiClient.deleteWorkspaceNote(id).catch(() => {});
+      if (target?.pdfMetadata?.storageMode === 'server' && target.pdfMetadata.fileId) {
+        ApiClient.deleteStoredPdf(target.pdfMetadata.fileId).catch(() => {});
+      }
+    }
   }, []);
 
-  const togglePinNote = useCallback((id: string) => {
-    StorageService.togglePinNote(id);
+  const syncSingleNoteRemote = useCallback((updated: StudyNote | null) => {
+    const uid = auth?.currentUser?.uid;
+    if (uid && updated) {
+      FirestoreService.saveNote(uid, updated).catch(() => {});
+      ApiClient.upsertWorkspaceNote(updated).catch(() => {});
+    }
+  }, []);
+
+  const togglePinNote = useCallback(
+    (id: string) => {
+      const updated = StorageService.togglePinNote(id);
+      syncSingleNoteRemote(updated);
+      return updated;
+    },
+    [syncSingleNoteRemote]
+  );
+
+  const toggleFavoriteNote = useCallback(
+    (id: string) => {
+      const updated = StorageService.toggleFavoriteNote(id);
+      syncSingleNoteRemote(updated);
+      return updated;
+    },
+    [syncSingleNoteRemote]
+  );
+
+  const toggleArchiveNote = useCallback(
+    (id: string, archived?: boolean) => {
+      const updated = StorageService.toggleArchiveNote(id, archived);
+      syncSingleNoteRemote(updated);
+      return updated;
+    },
+    [syncSingleNoteRemote]
+  );
+
+  const duplicateNote = useCallback(
+    (id: string) => {
+      const copy = StorageService.duplicateNote(id);
+      syncSingleNoteRemote(copy);
+      return copy;
+    },
+    [syncSingleNoteRemote]
+  );
+
+  const markNoteOpened = useCallback(
+    (id: string) => {
+      const updated = StorageService.markNoteOpened(id);
+      syncSingleNoteRemote(updated);
+      return updated;
+    },
+    [syncSingleNoteRemote]
+  );
+
+  const updateNotePdfPage = useCallback(
+    (id: string, pageNumber: number, pageCount?: number, isScanned?: boolean) => {
+      const updated = StorageService.updateNotePdfPage(id, pageNumber, pageCount, isScanned);
+      syncSingleNoteRemote(updated);
+      return updated;
+    },
+    [syncSingleNoteRemote]
+  );
+
+  const saveNoteHighlight = useCallback((highlight: NoteHighlight) => {
+    const uid = auth?.currentUser?.uid;
+    const saved = StorageService.saveNoteHighlight({
+      ...highlight,
+      userId: highlight.userId || uid || 'local',
+    });
+    if (uid) {
+      FirestoreService.saveNoteHighlight(uid, saved).catch(() => {});
+      ApiClient.upsertWorkspaceHighlight(saved).catch(() => {});
+    }
+    return saved;
+  }, []);
+
+  const deleteNoteHighlight = useCallback((highlightId: string) => {
+    StorageService.deleteNoteHighlight(highlightId);
+    const uid = auth?.currentUser?.uid;
+    if (uid) {
+      FirestoreService.deleteNoteHighlight(uid, highlightId).catch(() => {});
+      ApiClient.deleteWorkspaceHighlight(highlightId).catch(() => {});
+    }
+  }, []);
+
+  const saveSavedExplanation = useCallback((item: SavedExplanation) => {
+    const uid = auth?.currentUser?.uid;
+    const saved = StorageService.saveSavedExplanation({
+      ...item,
+      userId: item.userId || uid || 'local',
+    });
+    if (uid) {
+      FirestoreService.saveExplanation(uid, saved).catch(() => {});
+      ApiClient.upsertWorkspaceSavedExplanation(saved).catch(() => {});
+    }
+    return saved;
+  }, []);
+
+  const deleteSavedExplanation = useCallback((id: string) => {
+    StorageService.deleteSavedExplanation(id);
+    const uid = auth?.currentUser?.uid;
+    if (uid) {
+      FirestoreService.deleteSavedExplanation(uid, id).catch(() => {});
+      ApiClient.deleteWorkspaceSavedExplanation(id).catch(() => {});
+    }
+  }, []);
+
+  const setNoteBookmarks = useCallback((ids: string[]) => {
+    StorageService.setNoteBookmarks(ids);
+  }, []);
+
+  const toggleNoteBookmarkLocal = useCallback((noteId: string) => {
+    return StorageService.toggleNoteBookmarkLocal(noteId);
   }, []);
 
   const saveUserProfile = useCallback((profile: Partial<UserProfile>) => {
@@ -347,6 +495,9 @@ export function useStorage() {
     mockExams,
     tutorMessages,
     notes,
+    noteHighlights,
+    savedExplanations,
+    noteBookmarks,
     userProfile,
     setActivePlan,
     addTaskToActivePlan,
@@ -378,6 +529,17 @@ export function useStorage() {
     saveNote,
     deleteNote,
     togglePinNote,
+    toggleFavoriteNote,
+    toggleArchiveNote,
+    duplicateNote,
+    markNoteOpened,
+    updateNotePdfPage,
+    saveNoteHighlight,
+    deleteNoteHighlight,
+    saveSavedExplanation,
+    deleteSavedExplanation,
+    setNoteBookmarks,
+    toggleNoteBookmarkLocal,
     saveUserProfile,
     exportDataJson: StorageService.exportDataJson,
     importDataJson: StorageService.importDataJson,

@@ -7,8 +7,9 @@ import {
   FirestorePreferences,
   DEFAULT_FIRESTORE_PREFERENCES,
 } from '../services/firebase/firestoreService';
-import { UserProfile } from '../types';
+import { UserProfile, StudyNote, NoteHighlight, SavedExplanation } from '../types';
 import { StorageService } from '../services/storage/storageService';
+import { ApiClient } from '../services/api/apiClient';
 
 interface AuthContextValue {
   currentUser: User | null;
@@ -249,6 +250,95 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             localStorage.setItem('studymate_theme', userPrefs.theme);
           }
         }
+      }
+
+      // Sync Notes Studio workspace (Firestore + Server Workspace + Directory Lookup)
+      const displayNameForDir =
+        baseProfile.preferredName || baseProfile.name || user.displayName || user.email?.split('@')[0] || 'Student';
+      if (user.email) {
+        FirestoreService.registerEmailLookup(user.uid, user.email, displayNameForDir).catch(() => {});
+        ApiClient.registerNotesDirectory(displayNameForDir, user.email).catch(() => {});
+      }
+
+      const [
+        fsNotes,
+        wsNotes,
+        fsHighlights,
+        wsHighlights,
+        fsExplanations,
+        wsExplanations,
+        fsBookmarks,
+        wsBookmarks,
+      ] = await Promise.all([
+        FirestoreService.getNotes(user.uid).catch(() => [] as StudyNote[]),
+        ApiClient.getMyWorkspaceNotes().catch(() => [] as StudyNote[]),
+        FirestoreService.getNoteHighlights(user.uid).catch(() => [] as NoteHighlight[]),
+        ApiClient.listWorkspaceHighlights().catch(() => [] as NoteHighlight[]),
+        FirestoreService.getSavedExplanations(user.uid).catch(() => [] as SavedExplanation[]),
+        ApiClient.listWorkspaceSavedExplanations().catch(() => [] as SavedExplanation[]),
+        FirestoreService.getBookmarkedNoteIds(user.uid).catch(() => [] as string[]),
+        ApiClient.getWorkspaceBookmarks().catch(() => [] as string[]),
+      ]);
+
+      const localNotes = StorageService.getNotes();
+      if (localNotes.length > 0 || fsNotes.length > 0 || wsNotes.length > 0) {
+        const mergedNotes = new Map<string, StudyNote>();
+        const upsertNewest = (incoming: StudyNote) => {
+          const normalized: StudyNote = {
+            ...incoming,
+            ownerId: incoming.ownerId || user.uid,
+            ownerDisplayName: incoming.ownerDisplayName || displayNameForDir,
+          };
+          const prev = mergedNotes.get(normalized.id);
+          if (!prev || (normalized.updatedAt || '') >= (prev.updatedAt || '')) {
+            mergedNotes.set(normalized.id, normalized);
+          }
+        };
+        localNotes.forEach(upsertNewest);
+        fsNotes.forEach(upsertNewest);
+        wsNotes.forEach(upsertNewest);
+        const mergedNoteList = Array.from(mergedNotes.values()).sort((a, b) =>
+          (b.updatedAt || '').localeCompare(a.updatedAt || '')
+        );
+        StorageService.replaceNotes(mergedNoteList);
+        // Backfill unsynced notes cleanly
+        const unsyncedToWs = mergedNoteList.filter((n) => !wsNotes.some((w) => w.id === n.id));
+        unsyncedToWs.forEach((n) => {
+          ApiClient.upsertWorkspaceNote(n).catch(() => {});
+        });
+        const unsyncedToFs = mergedNoteList.filter((n) => !fsNotes.some((f) => f.id === n.id));
+        unsyncedToFs.forEach((n) => {
+          FirestoreService.saveNote(user.uid, n).catch(() => {});
+        });
+      }
+
+      const localHighlights = StorageService.getNoteHighlights();
+      if (localHighlights.length > 0 || fsHighlights.length > 0 || wsHighlights.length > 0) {
+        const mergedHl = new Map<string, NoteHighlight>();
+        [...localHighlights, ...fsHighlights, ...wsHighlights].forEach((h) => {
+          const prev = mergedHl.get(h.id);
+          if (!prev || (h.updatedAt || '') >= (prev.updatedAt || '')) {
+            mergedHl.set(h.id, h);
+          }
+        });
+        StorageService.replaceNoteHighlights(Array.from(mergedHl.values()));
+      }
+
+      const localExps = StorageService.getSavedExplanations();
+      if (localExps.length > 0 || fsExplanations.length > 0 || wsExplanations.length > 0) {
+        const mergedEx = new Map<string, SavedExplanation>();
+        [...localExps, ...fsExplanations, ...wsExplanations].forEach((e) => {
+          const prev = mergedEx.get(e.id);
+          if (!prev || (e.updatedAt || '') >= (prev.updatedAt || '')) {
+            mergedEx.set(e.id, e);
+          }
+        });
+        StorageService.replaceSavedExplanations(Array.from(mergedEx.values()));
+      }
+
+      const localBookmarks = StorageService.getNoteBookmarks();
+      if (localBookmarks.length > 0 || fsBookmarks.length > 0 || wsBookmarks.length > 0) {
+        StorageService.setNoteBookmarks([...localBookmarks, ...fsBookmarks, ...wsBookmarks]);
       }
     } catch (err) {
       console.warn('[AuthContext] Note on Firestore sync:', err);

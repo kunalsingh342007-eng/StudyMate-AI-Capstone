@@ -13,6 +13,10 @@ import {
   buildMistakeExplainUserPrompt,
   SYLLABUS_PARSER_SYSTEM_PROMPT,
   buildSyllabusParseUserPrompt,
+  NOTE_AI_ASSIST_SYSTEM_PROMPT,
+  buildNoteAIAssistUserPrompt,
+  NOTE_STUDY_PACK_SYSTEM_PROMPT,
+  buildNoteStudyPackUserPrompt,
 } from './prompts.js';
 import {
   StudyPlanOutputSchema,
@@ -21,6 +25,8 @@ import {
   AdaptedPlanResponseSchema,
   MistakeExplanationSchema,
   ParsedSyllabusSchema,
+  NoteAIAssistOutputSchema,
+  NoteStudyPackOutputSchema,
 } from '../src/lib/schemas.js';
 import {
   StudyPlanRequest,
@@ -36,6 +42,10 @@ import {
   MistakeExplanation,
   ParsedSyllabus,
   AIStatus,
+  NoteAIAssistRequest,
+  NoteAIAssistResponse,
+  NoteStudyPack,
+  NoteStudyPackMode,
 } from '../src/types/index.js';
 import {
   generateDemoStudyPlan,
@@ -44,6 +54,8 @@ import {
   generateDemoAdaptedPlan,
   generateDemoMistakeExplanation,
   generateDemoParsedSyllabus,
+  generateDemoNoteAIAssist,
+  generateDemoNoteStudyPack,
 } from './demoFallback.js';
 import { serverQuizStore } from './quizStore.js';
 
@@ -781,6 +793,65 @@ export async function parseSyllabus(rawText: string, targetExamName?: string): P
     targetExamName: validated.targetExamName,
     topics: validated.topics,
     totalEstimatedHours: validated.totalEstimatedHours,
+  };
+}
+
+export async function generateNoteAIAssist(req: NoteAIAssistRequest): Promise<NoteAIAssistResponse> {
+  if (shouldUseAutomatedTestFixture()) {
+    return generateDemoNoteAIAssist(req);
+  }
+
+  const userPrompt = buildNoteAIAssistUserPrompt(req);
+  const parsedJson = await generateWithGemini(NOTE_AI_ASSIST_SYSTEM_PROMPT, userPrompt);
+
+  let validated;
+  try {
+    validated = NoteAIAssistOutputSchema.parse(parsedJson);
+  } catch (err: any) {
+    throw classifyGeminiError(err);
+  }
+
+  return {
+    action: req.action,
+    fromDocument: validated.fromDocument,
+    aiExplanation: validated.aiExplanation,
+    keyTakeaways: validated.keyTakeaways,
+    practiceQuestions: validated.practiceQuestions,
+    suggestedFollowUps: validated.suggestedFollowUps,
+    groundingNote:
+      validated.groundingNote ||
+      'Separates literal passage content from AI-generated pedagogical explanation.',
+  };
+}
+
+export async function generateNoteStudyPack(params: {
+  mode: NoteStudyPackMode;
+  title: string;
+  subject: string;
+  content: string;
+}): Promise<NoteStudyPack> {
+  if (shouldUseAutomatedTestFixture()) {
+    return generateDemoNoteStudyPack(params);
+  }
+
+  const userPrompt = buildNoteStudyPackUserPrompt(params);
+  const parsedJson = await generateWithGemini(NOTE_STUDY_PACK_SYSTEM_PROMPT, userPrompt);
+
+  let validated;
+  try {
+    validated = NoteStudyPackOutputSchema.parse(parsedJson);
+  } catch (err: any) {
+    throw classifyGeminiError(err);
+  }
+
+  return {
+    mode: params.mode,
+    summary: validated.summary,
+    keyDefinitions: validated.keyDefinitions,
+    revisionChecklist: validated.revisionChecklist,
+    flashcards: validated.flashcards,
+    practiceQuestions: validated.practiceQuestions,
+    generatedAt: new Date().toISOString(),
   };
 }
 

@@ -105,13 +105,123 @@ service cloud.firestore {
         allow read, write: if isOwner(userId);
       }
 
+      // Highlights & annotations: users/{userId}/noteHighlights/{highlightId}
+      match /noteHighlights/{highlightId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(highlightId);
+        allow create, update: if isOwner(userId)
+                              && isValidId(highlightId)
+                              && request.resource.data.id == highlightId
+                              && request.resource.data.userId == userId
+                              && request.resource.data.noteId is string
+                              && request.resource.data.noteId.size() <= 128
+                              && request.resource.data.selectedText is string
+                              && request.resource.data.selectedText.size() > 0
+                              && request.resource.data.selectedText.size() <= 4000
+                              && request.resource.data.color in ['amber', 'teal', 'lime', 'rose', 'sky'];
+      }
+
+      // Saved AI explanations: users/{userId}/savedExplanations/{explanationId}
+      match /savedExplanations/{explanationId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(explanationId);
+        allow create, update: if isOwner(userId)
+                              && isValidId(explanationId)
+                              && request.resource.data.id == explanationId
+                              && request.resource.data.userId == userId
+                              && request.resource.data.selectedPassage is string
+                              && request.resource.data.selectedPassage.size() <= 4000
+                              && request.resource.data.aiExplanation is string
+                              && request.resource.data.aiExplanation.size() <= 20000;
+      }
+
+      // Public library bookmarks: users/{userId}/noteBookmarks/{noteId}
+      match /noteBookmarks/{noteId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(noteId);
+        allow create, update: if isOwner(userId)
+                              && isValidId(noteId)
+                              && request.resource.data.noteId == noteId
+                              && request.resource.data.userId == userId;
+      }
+
       // Quiz assessment history: users/{userId}/quizHistory/{attemptId}
       match /quizHistory/{attemptId} {
         allow read, write: if isOwner(userId);
       }
     }
 
-    // 3. Explicit default-deny: everything else is forbidden
+    // 3. Authoritative Study Notes (private / shared / public)
+    function isValidStudyNote(data, noteId) {
+      return data.id == noteId
+             && data.ownerId == request.auth.uid
+             && data.title is string && data.title.size() > 0 && data.title.size() <= 240
+             && data.subject is string && data.subject.size() > 0 && data.subject.size() <= 120
+             && data.content is string && data.content.size() <= 150000
+             && data.visibility in ['private', 'shared', 'public']
+             && (!('sharedWithUids' in data) || (data.sharedWithUids is list && data.sharedWithUids.size() <= 25))
+             && (!('tags' in data) || (data.tags is list && data.tags.size() <= 20));
+    }
+
+    match /studyNotes/{noteId} {
+      allow list: if isAuthenticated() && (
+        resource.data.ownerId == request.auth.uid ||
+        resource.data.visibility == 'public' ||
+        (resource.data.visibility == 'shared' && request.auth.uid in resource.data.sharedWithUids)
+      );
+      allow get: if isAuthenticated() && isValidId(noteId) && (
+        resource.data.ownerId == request.auth.uid ||
+        resource.data.visibility == 'public' ||
+        (resource.data.visibility == 'shared' && request.auth.uid in resource.data.sharedWithUids)
+      );
+      allow create: if isAuthenticated() && isValidId(noteId) && isValidStudyNote(request.resource.data, noteId);
+      allow update: if isAuthenticated() && isValidId(noteId)
+                    && resource.data.ownerId == request.auth.uid
+                    && request.resource.data.ownerId == resource.data.ownerId
+                    && isValidStudyNote(request.resource.data, noteId);
+      allow delete: if isAuthenticated() && isValidId(noteId) && resource.data.ownerId == request.auth.uid;
+
+      // Helpful / not helpful votes on public/shared notes
+      match /feedback/{voterUid} {
+        allow get: if isAuthenticated() && voterUid == request.auth.uid;
+        allow list: if false;
+        allow create, update: if isAuthenticated()
+                              && voterUid == request.auth.uid
+                              && request.resource.data.userId == request.auth.uid
+                              && request.resource.data.noteId == noteId
+                              && request.resource.data.vote in ['helpful', 'not_helpful'];
+        allow delete: if isAuthenticated() && voterUid == request.auth.uid;
+      }
+    }
+
+    // 4. Moderation reports (write-only for authenticated reporters; owner can view own submitted reports)
+    match /noteReports/{reportId} {
+      allow list: if isAuthenticated() && resource.data.reporterUid == request.auth.uid;
+      allow get: if isAuthenticated() && resource.data.reporterUid == request.auth.uid;
+      allow create: if isAuthenticated()
+                    && isValidId(reportId)
+                    && request.resource.data.id == reportId
+                    && request.resource.data.reporterUid == request.auth.uid
+                    && request.resource.data.reason in ['inaccurate', 'copyright', 'spam', 'inappropriate', 'other']
+                    && request.resource.data.status == 'submitted';
+      allow update, delete: if false;
+    }
+
+    // 5. Privacy-preserving exact email-hash recipient lookup (NO listing/enumeration allowed)
+    match /userEmailLookup/{emailHash} {
+      allow list: if false;
+      allow get: if isAuthenticated();
+      allow create, update: if isAuthenticated()
+                            && emailHash.matches('^[a-f0-9]{64}$')
+                            && request.resource.data.keys().hasOnly(['uid', 'displayName', 'updatedAt'])
+                            && request.resource.data.uid == request.auth.uid
+                            && request.resource.data.displayName is string
+                            && request.resource.data.displayName.size() > 0
+                            && request.resource.data.displayName.size() <= 120;
+      allow delete: if false;
+    }
+
+    // 6. Explicit default-deny: everything else is forbidden
     match /{document=**} {
       allow read, write: if false;
     }

@@ -10,6 +10,10 @@ import {
   MistakeExplanation,
   ParsedSyllabus,
   ExplainMistakeRequest,
+  NoteAIAssistRequest,
+  NoteAIAssistResponse,
+  NoteStudyPack,
+  NoteStudyPackMode,
 } from '../src/types/index.js';
 
 export function generateDemoStudyPlan(req: StudyPlanRequest): StudyPlan {
@@ -267,3 +271,102 @@ export function generateDemoParsedSyllabus(rawText: string, targetExamName?: str
     totalEstimatedHours,
   };
 }
+
+export function generateDemoNoteAIAssist(req: NoteAIAssistRequest): NoteAIAssistResponse {
+  const snippet = req.selectedText.slice(0, 140);
+  const byAction: Record<string, string> = {
+    explain: `In ${req.subject}, this passage explains the core mechanism behind "${snippet}". Break it down into the underlying rule, why it holds under constraints, and how it applies on exams.`,
+    hinglish: `Isko simple Hinglish mein samjho: yeh passage "${snippet}" ka main idea yeh hai ki har step ek logical rule follow karta hai. Exam mein definition aur constraint dono clearly yaad rakhna.`,
+    example: `Worked example for "${snippet}": Suppose input size N = 4; apply the rule step by step and verify the boundary case before concluding.`,
+    summarize: `Summary: ${snippet}${req.selectedText.length > 140 ? '...' : ''} — highlights the key definition and operational takeaway.`,
+    simplify: `In simple words: "${snippet}" means breaking the idea into smaller, predictable parts so nothing gets skipped.`,
+    practice_questions: `Here are active-recall practice questions generated from your selected passage in ${req.noteTitle}.`,
+    follow_up: `Regarding your question ("${req.followUpQuestion || 'clarification'}"): based on "${snippet}", focus on the invariant condition described in the passage.`,
+  };
+
+  return {
+    action: req.action,
+    fromDocument: `The selected passage states: "${req.selectedText.slice(0, 220)}${req.selectedText.length > 220 ? '...' : ''}"`,
+    aiExplanation: byAction[req.action] || byAction.explain,
+    keyTakeaways: [
+      `Core focus from ${req.noteTitle}${req.pageNumber ? ` (Page ${req.pageNumber})` : ''}`,
+      'Verify assumptions and boundary cases',
+      'Practice applying this concept with a quick example',
+    ],
+    practiceQuestions:
+      req.action === 'practice_questions'
+        ? [
+            {
+              question: `What core principle is described in "${snippet.slice(0, 60)}"?`,
+              hint: 'Focus on the primary rule or invariant stated in the passage.',
+              answer: 'It establishes the defining constraint and expected behavior for the topic.',
+            },
+            {
+              question: 'Which boundary condition should be verified when applying this concept?',
+              hint: 'Think about base or edge cases.',
+              answer: 'Check initial/empty/minimum states before applying iterative or recursive steps.',
+            },
+          ]
+        : undefined,
+    suggestedFollowUps: [
+      'Give a step-by-step example of this',
+      'What common mistake do students make here?',
+    ],
+    groundingNote: 'Passage quote is separated from AI-generated pedagogical explanation.',
+  };
+}
+
+export function generateDemoNoteStudyPack(params: {
+  mode: NoteStudyPackMode;
+  title: string;
+  subject: string;
+  content: string;
+}): NoteStudyPack {
+  const now = new Date().toISOString();
+  return {
+    mode: params.mode,
+    summary:
+      params.mode === 'summary'
+        ? `Structured summary of "${params.title}" (${params.subject}): covers core definitions, key principles, and high-yield exam checkpoints.`
+        : undefined,
+    keyDefinitions:
+      params.mode === 'key_definitions'
+        ? [
+            {
+              term: `${params.title} — Core Principle`,
+              definition: 'Foundational concept extracted from your note for quick exam recall.',
+            },
+          ]
+        : undefined,
+    revisionChecklist:
+      params.mode === 'revision_checklist'
+        ? [
+            `Review core definitions in ${params.title}`,
+            'Work through one concrete example without looking at notes',
+            'Test weak points using active recall',
+          ]
+        : undefined,
+    flashcards:
+      params.mode === 'flashcards'
+        ? [
+            {
+              front: `What is the main takeaway of "${params.title}"?`,
+              back: params.content.slice(0, 160),
+              hint: `Subject: ${params.subject}`,
+            },
+          ]
+        : undefined,
+    practiceQuestions:
+      params.mode === 'practice_questions'
+        ? [
+            {
+              question: `Explain the primary concept covered in ${params.title} and give one application.`,
+              hint: 'Structure your answer with definition + example.',
+              answer: `Refer to the core rules outlined in ${params.title} under ${params.subject}.`,
+            },
+          ]
+        : undefined,
+    generatedAt: now,
+  };
+}
+

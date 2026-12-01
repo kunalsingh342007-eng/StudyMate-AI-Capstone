@@ -4,15 +4,22 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   orderBy,
   query,
   serverTimestamp,
   setDoc,
+  where,
   getDocFromServer,
 } from 'firebase/firestore';
 import { auth, db, isFirebaseConfigured } from './firebase';
 import {
   DailyTask,
+  NoteFeedbackRecord,
+  NoteHighlight,
+  NoteReport,
+  SavedExplanation,
+  StudyNote,
   StudyPlan,
   StudySessionRecord,
   StudySubject,
@@ -624,5 +631,256 @@ export class FirestoreService {
     } catch (error) {
       console.warn('[Firestore] Could not save study session:', formatFirestoreError(error, OperationType.WRITE, path));
     }
+  }
+
+  // =========================================================
+  // Study Notes, Highlights, Saved Explanations & Sharing
+  // =========================================================
+
+  private static async hashEmailSha256(email: string): Promise<string | null> {
+    const clean = email.trim().toLowerCase();
+    if (!clean || typeof crypto === 'undefined' || !crypto.subtle) return null;
+    try {
+      const encoded = new TextEncoder().encode(clean);
+      const digest = await crypto.subtle.digest('SHA-256', encoded);
+      return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    } catch {
+      return null;
+    }
+  }
+
+  static async registerEmailLookup(uid: string, email?: string, displayName?: string): Promise<void> {
+    if (!db || !isFirebaseConfigured || !uid || !email || !email.includes('@')) return;
+    const emailHash = await this.hashEmailSha256(email);
+    if (!emailHash) return;
+    try {
+      await setDoc(
+        doc(db, 'userEmailLookup', emailHash),
+        {
+          uid,
+          displayName: (displayName || email.split('@')[0] || 'Student').trim().slice(0, 120),
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+    } catch {
+      // Non-fatal if rules not yet deployed
+    }
+  }
+
+  static async lookupUserByEmail(email: string): Promise<{ uid: string; displayName: string } | null> {
+    if (!db || !isFirebaseConfigured || !email) return null;
+    const emailHash = await this.hashEmailSha256(email);
+    if (!emailHash) return null;
+    try {
+      const snap = await getDoc(doc(db, 'userEmailLookup', emailHash));
+      if (!snap.exists()) return null;
+      const d = snap.data();
+      if (d?.uid && d?.displayName) {
+        return { uid: String(d.uid), displayName: String(d.displayName) };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  static async getNotes(uid: string): Promise<StudyNote[]> {
+    if (!db || !isFirebaseConfigured || !uid) return [];
+    const results = new Map<string, StudyNote>();
+    try {
+      // 1. Authoritative top-level studyNotes owned by user
+      const q = query(collection(db, 'studyNotes'), where('ownerId', '==', uid));
+      const snap = await getDocs(q);
+      snap.forEach((d) => {
+        const data = d.data() as StudyNote;
+        if (data?.id && data?.title) {
+          results.set(data.id, data);
+        }
+      });
+    } catch {
+      // Fallback to owner subcollection below
+    }
+
+    try {
+      // 2. Owner-only legacy/mirror subcollection users/{uid}/notes
+      const snap = await getDocs(collection(db, 'users', uid, 'notes'));
+      snap.forEach((d) => {
+        const data = d.data() as StudyNote;
+        if (data?.id && data?.title && !results.has(data.id)) {
+          results.set(data.id, data);
+        }
+      });
+    } catch (error) {
+      console.warn('[Firestore] Error loading notes:', formatFirestoreError(error, OperationType.LIST, `users/${uid}/notes`));
+    }
+
+    return Array.from(results.values()).sort((a, b) =>
+      (b.updatedAt || '').localeCompare(a.updatedAt || '')
+    );
+  }
+
+  static async saveNote(uid: string, note: StudyNote): Promise<void> {
+    if (!db || !isFirebaseConfigured || !uid || !note?.id) return;
+    const normalized: StudyNote = {
+      ...note,
+      ownerId: note.ownerId || uid,
+      visibility: note.visibility || 'private',
+      sharedWithUids: Array.isArray(note.sharedWithUids) ? note.sharedWithUids.slice(0, 25) : [],
+      tags: Array.isArray(note.tags) ? note.tags.slice(0, 20) : [],
+    };
+    const cleaned = stripUndefined(normalized);
+
+    // Always keep private owner mirror synced
+    await setDoc(doc(db, 'users', uid, 'notes', note.id), cleaned, { merge: true }).catch((err) => {
+      console.warn('[Firestore] Could not save note mirror:', formatFirestoreError(err, OperationType.WRITE, `users/${uid}/notes/${note.id}`));
+    });
+
+    // Also sync authoritative studyNotes document (handles private / shared / public)
+    await setDoc(doc(db, 'studyNotes', note.id), cleaned, { merge: true }).catch(() => {});
+  }
+
+  static async deleteNote(uid: string, noteId: string): Promise<void> {
+    if (!db || !isFirebaseConfigured || !uid || !noteId) return;
+    await deleteDoc(doc(db, 'users', uid, 'notes', noteId)).catch(() => {});
+    await deleteDoc(doc(db, 'studyNotes', noteId)).catch(() => {});
+  }
+
+  static async getSharedWithMeNotes(uid: string): Promise<StudyNote[]> {
+    if (!db || !isFirebaseConfigured || !uid) return [];
+    try {
+      const q = query(
+        collection(db, 'studyNotes'),
+        where('visibility', '==', 'shared'),
+        where('sharedWithUids', 'array-contains', uid)
+      );
+      const snap = await getDocs(q);
+      const out: StudyNote[] = [];
+      snap.forEach((d) => {
+        const data = d.data() as StudyNote;
+        if (data?.id && data.ownerId !== uid && !data.isArchived) {
+          out.push(data);
+        }
+      });
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  static async getPublicLibraryNotes(): Promise<StudyNote[]> {
+    if (!db || !isFirebaseConfigured) return [];
+    try {
+      const q = query(
+        collection(db, 'studyNotes'),
+        where('visibility', '==', 'public'),
+        limit(100)
+      );
+      const snap = await getDocs(q);
+      const out: StudyNote[] = [];
+      snap.forEach((d) => {
+        const data = d.data() as StudyNote;
+        if (data?.id && !data.isArchived) {
+          out.push(data);
+        }
+      });
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  static async getNoteHighlights(uid: string): Promise<NoteHighlight[]> {
+    if (!db || !isFirebaseConfigured || !uid) return [];
+    try {
+      const snap = await getDocs(collection(db, 'users', uid, 'noteHighlights'));
+      const list: NoteHighlight[] = [];
+      snap.forEach((d) => {
+        const data = d.data() as NoteHighlight;
+        if (data?.id && data?.noteId) list.push(data);
+      });
+      return list;
+    } catch {
+      return [];
+    }
+  }
+
+  static async saveNoteHighlight(uid: string, highlight: NoteHighlight): Promise<void> {
+    if (!db || !isFirebaseConfigured || !uid || !highlight?.id) return;
+    await setDoc(
+      doc(db, 'users', uid, 'noteHighlights', highlight.id),
+      stripUndefined({ ...highlight, userId: uid }),
+      { merge: true }
+    ).catch(() => {});
+  }
+
+  static async deleteNoteHighlight(uid: string, highlightId: string): Promise<void> {
+    if (!db || !isFirebaseConfigured || !uid || !highlightId) return;
+    await deleteDoc(doc(db, 'users', uid, 'noteHighlights', highlightId)).catch(() => {});
+  }
+
+  static async getSavedExplanations(uid: string): Promise<SavedExplanation[]> {
+    if (!db || !isFirebaseConfigured || !uid) return [];
+    try {
+      const snap = await getDocs(collection(db, 'users', uid, 'savedExplanations'));
+      const list: SavedExplanation[] = [];
+      snap.forEach((d) => {
+        const data = d.data() as SavedExplanation;
+        if (data?.id && data?.selectedPassage) list.push(data);
+      });
+      return list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+    } catch {
+      return [];
+    }
+  }
+
+  static async saveExplanation(uid: string, item: SavedExplanation): Promise<void> {
+    if (!db || !isFirebaseConfigured || !uid || !item?.id) return;
+    await setDoc(
+      doc(db, 'users', uid, 'savedExplanations', item.id),
+      stripUndefined({ ...item, userId: uid }),
+      { merge: true }
+    ).catch(() => {});
+  }
+
+  static async deleteSavedExplanation(uid: string, id: string): Promise<void> {
+    if (!db || !isFirebaseConfigured || !uid || !id) return;
+    await deleteDoc(doc(db, 'users', uid, 'savedExplanations', id)).catch(() => {});
+  }
+
+  static async getBookmarkedNoteIds(uid: string): Promise<string[]> {
+    if (!db || !isFirebaseConfigured || !uid) return [];
+    try {
+      const snap = await getDocs(collection(db, 'users', uid, 'noteBookmarks'));
+      return snap.docs.map((d) => d.id);
+    } catch {
+      return [];
+    }
+  }
+
+  static async setBookmark(uid: string, noteId: string, bookmarked: boolean): Promise<void> {
+    if (!db || !isFirebaseConfigured || !uid || !noteId) return;
+    const ref = doc(db, 'users', uid, 'noteBookmarks', noteId);
+    if (bookmarked) {
+      await setDoc(ref, { noteId, userId: uid, createdAt: new Date().toISOString() }).catch(() => {});
+    } else {
+      await deleteDoc(ref).catch(() => {});
+    }
+  }
+
+  static async saveNoteFeedback(uid: string, feedback: NoteFeedbackRecord): Promise<void> {
+    if (!db || !isFirebaseConfigured || !uid || !feedback?.noteId) return;
+    await setDoc(
+      doc(db, 'studyNotes', feedback.noteId, 'feedback', uid),
+      stripUndefined({ ...feedback, userId: uid }),
+      { merge: true }
+    ).catch(() => {});
+  }
+
+  static async submitNoteReport(report: NoteReport): Promise<void> {
+    if (!db || !isFirebaseConfigured || !report?.id) return;
+    await setDoc(doc(db, 'noteReports', report.id), stripUndefined(report)).catch(() => {});
   }
 }

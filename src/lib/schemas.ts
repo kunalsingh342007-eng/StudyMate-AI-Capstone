@@ -120,3 +120,51 @@ export const ParsedSyllabusSchema = z.object({
   totalEstimatedHours: z.number().min(1),
 });
 
+export const NoteAIAssistOutputSchema = z.object({
+  fromDocument: z.string().min(1),
+  aiExplanation: z.string().min(1),
+  keyTakeaways: z.array(z.string()).default([]),
+  practiceQuestions: z
+    .array(
+      z.object({
+        question: z.string(),
+        hint: z.string(),
+        answer: z.string(),
+      })
+    )
+    .optional(),
+  suggestedFollowUps: z.array(z.string()).optional().default([]),
+  groundingNote: z.string().optional().default('AI-generated explanation based on your selected passage.'),
+});
+
+export const NoteStudyPackOutputSchema = z.object({
+  summary: z.string().optional(),
+  keyDefinitions: z
+    .array(
+      z.object({
+        term: z.string(),
+        definition: z.string(),
+      })
+    )
+    .optional(),
+  revisionChecklist: z.array(z.string()).optional(),
+  flashcards: z
+    .array(
+      z.object({
+        front: z.string(),
+        back: z.string(),
+        hint: z.string().optional(),
+      })
+    )
+    .optional(),
+  practiceQuestions: z
+    .array(
+      z.object({
+        question: z.string(),
+        hint: z.string(),
+        answer: z.string(),
+      })
+    )
+    .optional(),
+});
+
