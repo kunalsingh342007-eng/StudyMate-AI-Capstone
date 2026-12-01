@@ -18,9 +18,25 @@ import {
   TutorMessage,
   StudyNote,
   UserProfile,
+  StudySubject,
+  DailyTask,
+  ActiveTimerState,
+  TaskPriority,
 } from '../../types';
 import { MasteryEngine } from '../learning/masteryEngine';
 import { FlashcardEngine } from '../learning/flashcardEngine';
+import { formatLocalDateKey } from '../../utils/dateUtils';
+import {
+  createDeterministicSubjectId,
+  extractActiveSubjectNames,
+  pickSubjectColor,
+  reconcileSubjectsWithProfileAndPlans,
+} from '../subjects/subjectService';
+import {
+  computeStudyStreaks,
+  getSessionFocusedSeconds,
+} from '../analytics/studyAnalytics';
+import { recoverPersistedTimerState } from '../timer/focusTimerEngine';
 
 const STORAGE_KEYS = {
   ACTIVE_PLAN: 'studymate_active_plan',
@@ -33,6 +49,9 @@ const STORAGE_KEYS = {
   MISTAKES: 'studymate_mistakes',
   SPACED_REVIEWS: 'studymate_spaced_reviews',
   STUDY_SESSIONS: 'studymate_study_sessions',
+  SUBJECTS: 'studymate_subjects',
+  DAILY_TASKS: 'studymate_daily_tasks',
+  ACTIVE_TIMER: 'studymate_active_timer',
   SYLLABUS: 'studymate_syllabus',
   STUDY_MATERIALS: 'studymate_study_materials',
   FLASHCARDS: 'studymate_flashcards',
@@ -749,29 +768,64 @@ export const StorageService = {
   getStudySessions(): StudySessionRecord[] {
     try {
       const data = getItem(STORAGE_KEYS.STUDY_SESSIONS);
-      return data ? JSON.parse(data) : [];
+      if (!data) return [];
+      const parsed = JSON.parse(data);
+      return Array.isArray(parsed) ? parsed : [];
     } catch (e) {
       return [];
     }
   },
 
+  replaceStudySessions(sessions: StudySessionRecord[]): void {
+    try {
+      const sorted = [...sessions]
+        .filter((s) => s && typeof s.id === 'string')
+        .sort((a, b) => (b.completedAt || '').localeCompare(a.completedAt || ''))
+        .slice(0, 500);
+      setItem(STORAGE_KEYS.STUDY_SESSIONS, JSON.stringify(sorted));
+      this.recalculateProgress();
+      notifyChange();
+    } catch (e) {
+      console.error('Failed to replace study sessions', e);
+    }
+  },
+
   logStudySession(session: Omit<StudySessionRecord, 'id' | 'completedAt'>): StudySessionRecord {
+    const current = this.getStudySessions();
+
+    // Idempotency check: prevent duplicate submission for the same clientSessionKey
+    if (session.clientSessionKey) {
+      const duplicate = current.find((s) => s.clientSessionKey === session.clientSessionKey);
+      if (duplicate) {
+        return duplicate;
+      }
+    }
+
+    const actualSeconds =
+      typeof session.actualSeconds === 'number' && Number.isFinite(session.actualSeconds)
+        ? Math.max(0, Math.floor(session.actualSeconds))
+        : Math.max(0, Math.round((session.actualMinutes || 0) * 60));
+    const actualMinutes = Math.max(1, Math.round(actualSeconds / 60));
+
     const record: StudySessionRecord = {
       ...session,
-      id: `session-${Date.now()}`,
+      userId: session.userId || activeUserId || undefined,
+      actualSeconds,
+      actualMinutes: session.actualMinutes > 0 ? session.actualMinutes : actualMinutes,
+      date: session.date || formatLocalDateKey(new Date()),
+      id: session.clientSessionKey ? `session-${session.clientSessionKey}` : `session-${Date.now()}`,
       completedAt: new Date().toISOString(),
     };
 
     try {
-      const current = this.getStudySessions();
       current.unshift(record);
-      setItem(STORAGE_KEYS.STUDY_SESSIONS, JSON.stringify(current.slice(0, 100)));
+      setItem(STORAGE_KEYS.STUDY_SESSIONS, JSON.stringify(current.slice(0, 500)));
 
-      // Boost mastery for this topic
+      // Boost mastery for this topic if mastery record exists
       const topicName = session.topic.trim();
       const existingMastery = this.getMastery(topicName);
       if (existingMastery) {
-        const newMinutes = (existingMastery.totalStudyMinutes || 0) + session.actualMinutes;
+        const newMinutes = (existingMastery.totalStudyMinutes || 0) + record.actualMinutes;
         const recomputed = MasteryEngine.calculateMasteryScore({
           totalQuestions: existingMastery.totalQuestions,
           correctQuestions: existingMastery.correctQuestions,
@@ -794,6 +848,305 @@ export const StorageService = {
     }
 
     return record;
+  },
+
+  // --- Canonical Study Subjects (Synced with UserProfile.subjects & StudyPlans) ---
+  getSubjects(): StudySubject[] {
+    try {
+      const raw = getItem(STORAGE_KEYS.SUBJECTS);
+      const existing: StudySubject[] = raw ? JSON.parse(raw) : [];
+      const profile = this.getUserProfile();
+      const plans = this.getSavedPlans();
+      const reconciled = reconcileSubjectsWithProfileAndPlans({
+        existingSubjects: Array.isArray(existing) ? existing : [],
+        userProfile: profile,
+        savedPlans: plans,
+        userId: activeUserId || undefined,
+      });
+      if (
+        reconciled.length !== (Array.isArray(existing) ? existing.length : 0) &&
+        typeof localStorage !== 'undefined'
+      ) {
+        setItem(STORAGE_KEYS.SUBJECTS, JSON.stringify(reconciled));
+      }
+      return reconciled;
+    } catch {
+      return [];
+    }
+  },
+
+  replaceSubjects(subjects: StudySubject[]): void {
+    try {
+      setItem(STORAGE_KEYS.SUBJECTS, JSON.stringify(subjects));
+      const activeNames = extractActiveSubjectNames(subjects);
+      const profile = this.getUserProfile();
+      setItem(
+        STORAGE_KEYS.USER_PROFILE,
+        JSON.stringify({ ...profile, subjects: activeNames })
+      );
+      notifyChange();
+    } catch (e) {
+      console.error('Failed to replace subjects', e);
+    }
+  },
+
+  saveSubject(input: {
+    id?: string;
+    name: string;
+    colorToken?: StudySubject['colorToken'];
+    icon?: string;
+    dailyGoalMinutes?: number;
+    weeklyGoalMinutes?: number;
+    courseOrSemester?: string;
+    archived?: boolean;
+  }): StudySubject {
+    const cleanName = input.name.trim();
+    const list = this.getSubjects();
+    const nowIso = new Date().toISOString();
+
+    const existingIdx = list.findIndex(
+      (s) =>
+        (input.id && s.id === input.id) ||
+        s.name.toLowerCase() === cleanName.toLowerCase()
+    );
+
+    let saved: StudySubject;
+    if (existingIdx !== -1) {
+      const prev = list[existingIdx];
+      saved = {
+        ...prev,
+        name: cleanName || prev.name,
+        colorToken: input.colorToken ?? prev.colorToken ?? 'teal',
+        icon: input.icon !== undefined ? input.icon : prev.icon,
+        dailyGoalMinutes:
+          input.dailyGoalMinutes !== undefined ? input.dailyGoalMinutes : prev.dailyGoalMinutes,
+        weeklyGoalMinutes:
+          input.weeklyGoalMinutes !== undefined ? input.weeklyGoalMinutes : prev.weeklyGoalMinutes,
+        courseOrSemester:
+          input.courseOrSemester !== undefined ? input.courseOrSemester : prev.courseOrSemester,
+        archived: input.archived !== undefined ? input.archived : prev.archived,
+        updatedAt: nowIso,
+      };
+      list[existingIdx] = saved;
+    } else {
+      const baseId = input.id || createDeterministicSubjectId(cleanName);
+      const uniqueId = list.some((s) => s.id === baseId) ? `${baseId}-${list.length + 1}` : baseId;
+      saved = {
+        id: uniqueId,
+        userId: activeUserId || undefined,
+        name: cleanName,
+        colorToken: input.colorToken || pickSubjectColor(list.length),
+        icon: input.icon,
+        dailyGoalMinutes: input.dailyGoalMinutes,
+        weeklyGoalMinutes: input.weeklyGoalMinutes,
+        courseOrSemester: input.courseOrSemester,
+        archived: Boolean(input.archived),
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      list.push(saved);
+    }
+
+    this.replaceSubjects(list);
+    return saved;
+  },
+
+  archiveSubject(subjectId: string, archived: boolean = true): StudySubject | null {
+    const list = this.getSubjects();
+    const idx = list.findIndex((s) => s.id === subjectId);
+    if (idx === -1) return null;
+    list[idx] = {
+      ...list[idx],
+      archived,
+      updatedAt: new Date().toISOString(),
+    };
+    this.replaceSubjects(list);
+    return list[idx];
+  },
+
+  // --- Daily Study Planner Tasks ---
+  getDailyTasks(): DailyTask[] {
+    try {
+      const raw = getItem(STORAGE_KEYS.DAILY_TASKS);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  },
+
+  replaceDailyTasks(tasks: DailyTask[]): void {
+    try {
+      setItem(STORAGE_KEYS.DAILY_TASKS, JSON.stringify(tasks));
+      this.recalculateProgress();
+      notifyChange();
+    } catch (e) {
+      console.error('Failed to replace daily tasks', e);
+    }
+  },
+
+  createDailyTask(input: {
+    title: string;
+    description?: string;
+    topic?: string;
+    subjectId?: string;
+    subjectName: string;
+    plannedDate?: string;
+    deadline?: string;
+    estimatedMinutes?: number;
+    priority?: TaskPriority;
+    sourcePlanId?: string;
+    sourcePlanTaskId?: string;
+  }): DailyTask {
+    const tasks = this.getDailyTasks();
+
+    // Prevent duplicate import if sourcePlanTaskId is already tracked (non-deleted)
+    if (input.sourcePlanTaskId) {
+      const existing = tasks.find((t) => t.sourcePlanTaskId === input.sourcePlanTaskId);
+      if (existing) return existing;
+    }
+
+    const ensuredSubject = this.saveSubject({ name: input.subjectName.trim() || 'General Study' });
+    const nowIso = new Date().toISOString();
+    const todayStr = formatLocalDateKey(new Date());
+
+    const task: DailyTask = {
+      id: `dtask-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      userId: activeUserId || undefined,
+      title: input.title.trim(),
+      description: input.description?.trim() || undefined,
+      topic: input.topic?.trim() || input.title.trim(),
+      subjectId: input.subjectId || ensuredSubject.id,
+      subjectName: ensuredSubject.name,
+      plannedDate: input.plannedDate || todayStr,
+      deadline: input.deadline?.trim() || undefined,
+      estimatedMinutes: Math.max(5, Math.min(480, Number(input.estimatedMinutes) || 30)),
+      priority: input.priority || 'Medium',
+      status: 'pending',
+      sourcePlanId: input.sourcePlanId,
+      sourcePlanTaskId: input.sourcePlanTaskId,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    tasks.unshift(task);
+    this.replaceDailyTasks(tasks);
+    return task;
+  },
+
+  updateDailyTask(
+    taskId: string,
+    patch: Partial<Omit<DailyTask, 'id' | 'createdAt'>>
+  ): DailyTask | null {
+    const tasks = this.getDailyTasks();
+    const idx = tasks.findIndex((t) => t.id === taskId);
+    if (idx === -1) return null;
+
+    const current = tasks[idx];
+    let subjectId = patch.subjectId ?? current.subjectId;
+    let subjectName = patch.subjectName ?? current.subjectName;
+    if (patch.subjectName && patch.subjectName.trim() !== current.subjectName) {
+      const ensured = this.saveSubject({ name: patch.subjectName.trim() });
+      subjectId = ensured.id;
+      subjectName = ensured.name;
+    }
+
+    const nextStatus = patch.status ?? current.status;
+    const completedAt =
+      nextStatus === 'completed'
+        ? current.completedAt || new Date().toISOString()
+        : nextStatus === 'pending'
+        ? undefined
+        : current.completedAt;
+
+    const updated: DailyTask = {
+      ...current,
+      ...patch,
+      subjectId,
+      subjectName,
+      completedAt,
+      updatedAt: new Date().toISOString(),
+    };
+    tasks[idx] = updated;
+    this.replaceDailyTasks(tasks);
+    return updated;
+  },
+
+  deleteDailyTask(taskId: string): void {
+    // Deletes the task without deleting historical study sessions referencing taskId
+    const next = this.getDailyTasks().filter((t) => t.id !== taskId);
+    this.replaceDailyTasks(next);
+  },
+
+  importTasksFromStudyPlan(plan: StudyPlan, taskIds?: string[]): { added: DailyTask[]; skippedCount: number } {
+    const existing = this.getDailyTasks();
+    const existingSourceIds = new Set(
+      existing.map((t) => t.sourcePlanTaskId).filter((v): v is string => Boolean(v))
+    );
+    const ensuredSubject = this.saveSubject({ name: plan.subject });
+    const nowIso = new Date().toISOString();
+    const selectedSet = taskIds ? new Set(taskIds) : null;
+
+    const added: DailyTask[] = [];
+    let skippedCount = 0;
+
+    plan.tasks.forEach((pt) => {
+      if (selectedSet && !selectedSet.has(pt.id)) return;
+      if (existingSourceIds.has(pt.id)) {
+        skippedCount += 1;
+        return;
+      }
+      const created: DailyTask = {
+        id: `dtask-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        userId: activeUserId || undefined,
+        title: pt.topic,
+        description: pt.subtopic || pt.learningObjective,
+        topic: pt.topic,
+        subjectId: ensuredSubject.id,
+        subjectName: ensuredSubject.name,
+        plannedDate: pt.date || formatLocalDateKey(new Date()),
+        estimatedMinutes: Math.max(5, Math.min(480, Number(pt.durationMinutes) || 45)),
+        priority: pt.priority || 'Medium',
+        status: pt.status === 'completed' ? 'completed' : 'pending',
+        completedAt: pt.completedAt,
+        sourcePlanId: plan.id,
+        sourcePlanTaskId: pt.id,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      added.push(created);
+      existingSourceIds.add(pt.id);
+    });
+
+    if (added.length > 0) {
+      this.replaceDailyTasks([...added, ...existing]);
+    }
+    return { added, skippedCount };
+  },
+
+  // --- Active Focus Timer State Persistence ---
+  getActiveTimerState(): ActiveTimerState | null {
+    try {
+      const raw = getItem(STORAGE_KEYS.ACTIVE_TIMER);
+      if (!raw) return null;
+      return recoverPersistedTimerState(JSON.parse(raw));
+    } catch {
+      return null;
+    }
+  },
+
+  saveActiveTimerState(state: ActiveTimerState | null): void {
+    try {
+      if (!state) {
+        removeItem(STORAGE_KEYS.ACTIVE_TIMER);
+      } else {
+        setItem(STORAGE_KEYS.ACTIVE_TIMER, JSON.stringify(state));
+      }
+      notifyChange();
+    } catch (e) {
+      console.error('Failed to save active timer state', e);
+    }
   },
 
   // --- Preferences ---
@@ -831,29 +1184,55 @@ export const StorageService = {
 
   recalculateProgress(): StudyProgress {
     const activePlan = this.getActivePlan();
+    const dailyTasks = this.getDailyTasks();
     const quizHistory = this.getQuizHistory();
     const studySessions = this.getStudySessions();
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = formatLocalDateKey(new Date());
+
+    // Avoid double-counting tasks that were imported from activePlan
+    const importedSourceIds = new Set(
+      dailyTasks.map((t) => t.sourcePlanTaskId).filter((v): v is string => Boolean(v))
+    );
+    // Avoid double-counting focus time for tasks that have dedicated logged sessions
+    const sessionTaskIds = new Set(
+      studySessions.map((s) => s.taskId).filter((v): v is string => Boolean(v))
+    );
 
     let totalCompletedHours = 0;
     let completedCount = 0;
     let totalCount = 0;
 
     if (activePlan) {
-      totalCount = activePlan.tasks.length;
       activePlan.tasks.forEach((t) => {
+        if (importedSourceIds.has(t.id)) return;
+        totalCount += 1;
         if (t.status === 'completed') {
           completedCount += 1;
-          totalCompletedHours += t.durationMinutes / 60;
+          if (!sessionTaskIds.has(t.id)) {
+            totalCompletedHours += t.durationMinutes / 60;
+          }
         }
       });
     }
 
-    // Include standalone study sessions not already tied to a completed task
-    const standaloneSessionHours = studySessions
-      .filter((s) => !s.taskId)
-      .reduce((sum, s) => sum + s.actualMinutes / 60, 0);
-    totalCompletedHours += standaloneSessionHours;
+    dailyTasks
+      .filter((t) => t.status !== 'archived')
+      .forEach((t) => {
+        totalCount += 1;
+        if (t.status === 'completed') {
+          completedCount += 1;
+          if (!sessionTaskIds.has(t.id)) {
+            totalCompletedHours += t.estimatedMinutes / 60;
+          }
+        }
+      });
+
+    // Include ALL valid focus study sessions using canonical focused seconds
+    const sessionHours = studySessions.reduce(
+      (sum, s) => sum + getSessionFocusedSeconds(s) / 3600,
+      0
+    );
+    totalCompletedHours += sessionHours;
 
     // Quiz statistics
     const quizzesTaken = quizHistory.length;
@@ -892,12 +1271,13 @@ export const StorageService = {
       }
     })();
 
+    const sessionStreak = computeStudyStreaks(studySessions, todayStr);
     const hasAnyActivity = completedCount > 0 || quizzesTaken > 0 || studySessions.length > 0;
 
-    // Truthful streak calculation: 0 until real study activity is recorded
-    let streak = 0;
-    let lastStudyDate = '';
-    if (hasAnyActivity) {
+    // Combine session-based streak with completed task/quiz activity truthfulness
+    let streak = sessionStreak.currentStreakDays;
+    let lastStudyDate = sessionStreak.currentStreakDays > 0 ? todayStr : '';
+    if (streak === 0 && hasAnyActivity) {
       streak = currentProg.streakDays > 0 ? currentProg.streakDays : 1;
       lastStudyDate = todayStr;
       if (currentProg.lastStudyDate && currentProg.lastStudyDate !== todayStr) {
@@ -1701,6 +2081,8 @@ Peterson's Solution achieves mutual exclusion for 2 processes using flag array a
       if (data.MISTAKES) setItem(STORAGE_KEYS.MISTAKES, JSON.stringify(data.MISTAKES));
       if (data.SPACED_REVIEWS) setItem(STORAGE_KEYS.SPACED_REVIEWS, JSON.stringify(data.SPACED_REVIEWS));
       if (data.STUDY_SESSIONS) setItem(STORAGE_KEYS.STUDY_SESSIONS, JSON.stringify(data.STUDY_SESSIONS));
+      if (data.SUBJECTS) setItem(STORAGE_KEYS.SUBJECTS, JSON.stringify(data.SUBJECTS));
+      if (data.DAILY_TASKS) setItem(STORAGE_KEYS.DAILY_TASKS, JSON.stringify(data.DAILY_TASKS));
       if (data.SYLLABUS) setItem(STORAGE_KEYS.SYLLABUS, JSON.stringify(data.SYLLABUS));
       if (data.STUDY_MATERIALS) setItem(STORAGE_KEYS.STUDY_MATERIALS, JSON.stringify(data.STUDY_MATERIALS));
       if (data.FLASHCARDS) setItem(STORAGE_KEYS.FLASHCARDS, JSON.stringify(data.FLASHCARDS));

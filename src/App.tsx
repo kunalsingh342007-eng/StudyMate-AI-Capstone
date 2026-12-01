@@ -21,6 +21,7 @@ import { NotesPage } from './pages/NotesPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { SettingsPage } from './pages/SettingsPage';
 import { LoginPage } from './pages/LoginPage';
+import { FocusPage } from './pages/FocusPage';
 
 export default function App() {
   return (
@@ -61,6 +62,16 @@ export default function App() {
               <ProtectedRoute>
                 <AppShell>
                   <DashboardPage />
+                </AppShell>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/focus"
+            element={
+              <ProtectedRoute>
+                <AppShell>
+                  <FocusPage />
                 </AppShell>
               </ProtectedRoute>
             }

@@ -78,6 +78,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const localProfile = StorageService.getUserProfile();
     const localAvatar = StorageService.getProfileAvatar();
     const localPlans = StorageService.getSavedPlans();
+    const localSubjects = StorageService.getSubjects();
+    const localTasks = StorageService.getDailyTasks();
+    const localSessions = StorageService.getStudySessions();
 
     const baseProfile: UserProfile = {
       ...localProfile,
@@ -101,11 +104,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     StorageService.saveUserProfile(baseProfile);
 
     try {
-      const [remoteProfile, remoteAvatar, remotePlans, userPrefs] = await Promise.all([
+      const [
+        remoteProfile,
+        remoteAvatar,
+        remotePlans,
+        userPrefs,
+        remoteSubjects,
+        remoteTasks,
+        remoteSessions,
+      ] = await Promise.all([
         FirestoreService.getUserProfile(user.uid),
         FirestoreService.getUserAvatar(user.uid),
         FirestoreService.getStudyPlans(user.uid),
         FirestoreService.getUserPreferences(user.uid),
+        FirestoreService.getSubjects(user.uid),
+        FirestoreService.getDailyTasks(user.uid),
+        FirestoreService.getStudySessions(user.uid),
       ]);
 
       // Sync study plans between Firestore and user-scoped localStorage
@@ -115,6 +129,66 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         await Promise.all(
           localPlans.map((p) => FirestoreService.saveStudyPlan(user.uid, p).catch(() => {}))
         );
+      }
+
+      // Merge subjects by ID
+      if (remoteSubjects.length > 0 || localSubjects.length > 0) {
+        const mergedSubjectMap = new Map(localSubjects.map((s) => [s.id, s]));
+        remoteSubjects.forEach((s) => mergedSubjectMap.set(s.id, s));
+        const mergedSubjects = Array.from(mergedSubjectMap.values());
+        StorageService.replaceSubjects(mergedSubjects);
+        const unsyncedSubjects = localSubjects.filter(
+          (ls) => !remoteSubjects.some((rs) => rs.id === ls.id)
+        );
+        if (unsyncedSubjects.length > 0) {
+          Promise.all(
+            unsyncedSubjects.map((s) => FirestoreService.saveSubject(user.uid, s).catch(() => {}))
+          ).catch(() => {});
+        }
+      }
+
+      // Merge daily tasks by ID (preferring newer updatedAt)
+      if (remoteTasks.length > 0 || localTasks.length > 0) {
+        const mergedTaskMap = new Map(localTasks.map((t) => [t.id, t]));
+        remoteTasks.forEach((rt) => {
+          const lt = mergedTaskMap.get(rt.id);
+          if (!lt || (rt.updatedAt || '') >= (lt.updatedAt || '')) {
+            mergedTaskMap.set(rt.id, rt);
+          }
+        });
+        StorageService.replaceDailyTasks(Array.from(mergedTaskMap.values()));
+        const unsyncedTasks = localTasks.filter(
+          (lt) => !remoteTasks.some((rt) => rt.id === lt.id)
+        );
+        if (unsyncedTasks.length > 0) {
+          Promise.all(
+            unsyncedTasks.map((t) => FirestoreService.saveDailyTask(user.uid, t).catch(() => {}))
+          ).catch(() => {});
+        }
+      }
+
+      // Merge focus sessions deduplicated by id and clientSessionKey
+      if (remoteSessions.length > 0 || localSessions.length > 0) {
+        const mergedSessionMap = new Map(localSessions.map((s) => [s.id, s]));
+        const seenKeys = new Set(
+          localSessions.map((s) => s.clientSessionKey).filter((k): k is string => Boolean(k))
+        );
+        remoteSessions.forEach((rs) => {
+          if (rs.clientSessionKey && seenKeys.has(rs.clientSessionKey) && !mergedSessionMap.has(rs.id)) {
+            return;
+          }
+          mergedSessionMap.set(rs.id, rs);
+          if (rs.clientSessionKey) seenKeys.add(rs.clientSessionKey);
+        });
+        StorageService.replaceStudySessions(Array.from(mergedSessionMap.values()));
+        const unsyncedSessions = localSessions.filter(
+          (ls) => !remoteSessions.some((rs) => rs.id === ls.id)
+        );
+        if (unsyncedSessions.length > 0) {
+          Promise.all(
+            unsyncedSessions.map((s) => FirestoreService.saveStudySession(user.uid, s).catch(() => {}))
+          ).catch(() => {});
+        }
       }
 
       const hasAnyPlans = remotePlans.length > 0 || localPlans.length > 0;

@@ -265,6 +265,77 @@
         "updatedAt": { "type": "string" }
       },
       "required": ["id", "subject", "tasks"]
+    },
+    "StudySubject": {
+      "title": "StudySubject",
+      "description": "Canonical subject record stored under users/{userId}/subjects/{subjectId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_-]+$" },
+        "userId": { "type": "string" },
+        "name": { "type": "string", "maxLength": 120 },
+        "colorToken": { "type": "string", "enum": ["teal", "lime", "amber", "sky", "rose", "indigo", "slate"] },
+        "dailyGoalMinutes": { "type": "number" },
+        "weeklyGoalMinutes": { "type": "number" },
+        "courseOrSemester": { "type": "string", "maxLength": 120 },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "name", "archived"]
+    },
+    "DailyTask": {
+      "title": "DailyTask",
+      "description": "Daily planner task stored under users/{userId}/tasks/{taskId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_-]+$" },
+        "userId": { "type": "string" },
+        "title": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "topic": { "type": "string", "maxLength": 200 },
+        "subjectId": { "type": "string" },
+        "subjectName": { "type": "string", "maxLength": 120 },
+        "plannedDate": { "type": "string" },
+        "deadline": { "type": "string" },
+        "estimatedMinutes": { "type": "number" },
+        "priority": { "type": "string", "enum": ["High", "Medium", "Low"] },
+        "status": { "type": "string", "enum": ["pending", "completed", "archived"] },
+        "completedAt": { "type": "string" },
+        "sourcePlanId": { "type": "string" },
+        "sourcePlanTaskId": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "title", "subjectId", "subjectName", "plannedDate", "status"]
+    },
+    "StudySession": {
+      "title": "StudySession",
+      "description": "Recorded focus session stored under users/{userId}/studySessions/{sessionId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_-]+$" },
+        "userId": { "type": "string" },
+        "topic": { "type": "string", "maxLength": 200 },
+        "subject": { "type": "string", "maxLength": 120 },
+        "subjectId": { "type": "string" },
+        "taskId": { "type": "string" },
+        "taskTitle": { "type": "string", "maxLength": 200 },
+        "sessionType": { "type": "string", "enum": ["pomodoro", "stopwatch"] },
+        "startTimestamp": { "type": "string" },
+        "endTimestamp": { "type": "string" },
+        "actualSeconds": { "type": "number" },
+        "actualMinutes": { "type": "number" },
+        "plannedMinutes": { "type": "number" },
+        "pausedDurationSeconds": { "type": "number" },
+        "pauseCount": { "type": "number" },
+        "completionStatus": { "type": "string", "enum": ["completed", "stopped", "abandoned"] },
+        "clientSessionKey": { "type": "string" },
+        "date": { "type": "string" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "completedAt": { "type": "string" }
+      },
+      "required": ["id", "topic", "actualMinutes", "date", "completedAt"]
     }
   },
   "firestore": {
@@ -291,6 +362,24 @@
         "$ref": "#/entities/StudyPlan"
       },
       "description": "Saved study plans owned exclusively by the authenticated user."
+    },
+    "/users/{userId}/subjects/{subjectId}": {
+      "schema": {
+        "$ref": "#/entities/StudySubject"
+      },
+      "description": "Subjects tracked by the user for focus timer, planner, and analytics."
+    },
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": {
+        "$ref": "#/entities/DailyTask"
+      },
+      "description": "Daily planner tasks owned exclusively by the authenticated user."
+    },
+    "/users/{userId}/studySessions/{sessionId}": {
+      "schema": {
+        "$ref": "#/entities/StudySession"
+      },
+      "description": "Focus study sessions with exact timestamps and focused duration."
     }
   }
 }

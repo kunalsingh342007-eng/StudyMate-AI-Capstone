@@ -331,13 +331,99 @@ export interface StudyRecommendation {
   estimatedMinutes: number;
 }
 
+export type TimerMode = 'focus' | 'short_break' | 'long_break';
+export type FocusSessionType = 'pomodoro' | 'stopwatch';
+export type TimerLifecycleStatus = 'idle' | 'running' | 'paused' | 'completed' | 'stopped';
+export type SessionCompletionStatus = 'completed' | 'stopped' | 'abandoned';
+export type SubjectColorToken = 'teal' | 'lime' | 'amber' | 'sky' | 'rose' | 'indigo' | 'slate';
+
+export interface FocusTimerConfig {
+  sessionType: FocusSessionType;
+  focusMinutes: number;
+  shortBreakMinutes: number;
+  longBreakMinutes: number;
+  longBreakEveryRounds: number;
+}
+
+export interface ActiveTimerState {
+  sessionId: string;
+  userId?: string;
+  clientSessionKey: string;
+  sessionType: FocusSessionType;
+  mode: TimerMode;
+  status: 'idle' | 'running' | 'paused';
+  subjectId: string;
+  subjectName: string;
+  taskId?: string;
+  taskTitle?: string;
+  plannedDurationSeconds: number;
+  phaseStartedAtMs: number | null;
+  sessionStartedAtMs: number | null;
+  accumulatedActiveMs: number;
+  pausedAtMs: number | null;
+  totalPausedMs: number;
+  pauseCount: number;
+  focusRoundsCompleted: number;
+  finalized?: boolean;
+  config: FocusTimerConfig;
+  updatedAtMs: number;
+}
+
+export interface StudySubject {
+  id: string;
+  userId?: string;
+  name: string;
+  colorToken?: SubjectColorToken;
+  icon?: string;
+  dailyGoalMinutes?: number;
+  weeklyGoalMinutes?: number;
+  courseOrSemester?: string;
+  archived: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type DailyTaskStatus = 'pending' | 'completed' | 'archived';
+
+export interface DailyTask {
+  id: string;
+  userId?: string;
+  title: string;
+  description?: string;
+  topic?: string;
+  subjectId: string;
+  subjectName: string;
+  plannedDate: string; // YYYY-MM-DD
+  deadline?: string; // YYYY-MM-DD
+  estimatedMinutes: number;
+  priority: TaskPriority;
+  status: DailyTaskStatus;
+  completedAt?: string;
+  sourcePlanId?: string;
+  sourcePlanTaskId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface StudySessionRecord {
   id: string;
+  userId?: string;
   topic: string;
   subject?: string;
+  subjectId?: string;
   taskId?: string;
-  actualMinutes: number;
-  date: string; // YYYY-MM-DD
+  taskTitle?: string;
+  sessionType?: FocusSessionType;
+  startTimestamp?: string; // ISO
+  endTimestamp?: string; // ISO
+  actualSeconds?: number; // Canonical focused study time in seconds (excludes pauses & breaks)
+  actualMinutes: number; // Derived/legacy integer minutes
+  plannedMinutes?: number;
+  pausedDurationSeconds?: number;
+  pauseCount?: number;
+  completionStatus?: SessionCompletionStatus;
+  clientSessionKey?: string;
+  date: string; // YYYY-MM-DD in local/reporting timezone
   notes?: string;
   confidenceRating?: ConfidenceLevel;
   completedAt: string;

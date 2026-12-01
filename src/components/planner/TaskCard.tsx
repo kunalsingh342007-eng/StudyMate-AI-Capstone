@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   CheckCircle,
   Clock,
@@ -9,12 +10,17 @@ import {
   ChevronDown,
   ChevronUp,
   Target,
+  Play,
 } from 'lucide-react';
 import { StudyTask } from '../../types';
+import { createDeterministicSubjectId } from '../../services/subjects/subjectService';
+import { formatFocusedDuration } from '../../utils/dateUtils';
 import { StatusIndicator } from '../ui/Common';
 
 interface TaskCardProps {
   task: StudyTask;
+  subjectName?: string;
+  focusedSeconds?: number;
   onStatusChange: (taskId: string, status: 'pending' | 'completed' | 'missed') => void;
   onMissedClick: (task: StudyTask) => void;
   onSaveNotes: (taskId: string, notes: string) => void;
@@ -22,6 +28,8 @@ interface TaskCardProps {
 
 export const TaskCard: React.FC<TaskCardProps> = ({
   task,
+  subjectName,
+  focusedSeconds = 0,
   onStatusChange,
   onMissedClick,
   onSaveNotes,
@@ -40,6 +48,14 @@ export const TaskCard: React.FC<TaskCardProps> = ({
     onSaveNotes(task.id, noteText);
     setEditingNotes(false);
   };
+
+  const focusHref = `/focus?taskId=${encodeURIComponent(task.id)}&taskTitle=${encodeURIComponent(
+    task.topic
+  )}${
+    subjectName
+      ? `&subjectId=${encodeURIComponent(createDeterministicSubjectId(subjectName))}`
+      : ''
+  }`;
 
   return (
     <article
@@ -64,6 +80,14 @@ export const TaskCard: React.FC<TaskCardProps> = ({
               <Clock className="w-3.5 h-3.5" aria-hidden="true" />
               {task.durationMinutes} min
             </span>
+            {focusedSeconds > 0 && (
+              <>
+                <span aria-hidden="true">&middot;</span>
+                <span className="font-mono font-semibold text-teal-700 dark:text-teal-400 tabular-nums">
+                  Focused: {formatFocusedDuration(focusedSeconds)}
+                </span>
+              </>
+            )}
           </div>
 
           <div className="flex items-center gap-3 text-xs">
@@ -207,7 +231,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
         )}
 
         {/* Footer Actions */}
-        <div className="mt-4 pt-3 border-t border-[#E5E1D6] dark:border-[#1E2F47] flex items-center justify-between text-xs">
+        <div className="mt-4 pt-3 border-t border-[#E5E1D6] dark:border-[#1E2F47] flex flex-wrap items-center justify-between gap-2 text-xs">
           <button
             type="button"
             onClick={() => setExpanded(!expanded)}
@@ -225,15 +249,26 @@ export const TaskCard: React.FC<TaskCardProps> = ({
             )}
           </button>
 
-          {!isCompleted && !isMissed && (
-            <button
-              type="button"
-              onClick={() => onMissedClick(task)}
-              className="text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors font-medium flex items-center gap-1 rounded px-1 cursor-pointer whitespace-nowrap"
-            >
-              <AlertCircle className="w-3.5 h-3.5" /> Missed session?
-            </button>
-          )}
+          <div className="flex items-center gap-3">
+            {!isCompleted && !isMissed && (
+              <>
+                <Link
+                  to={focusHref}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white font-semibold transition-colors whitespace-nowrap"
+                >
+                  <Play className="w-3 h-3" />
+                  <span>Start Focus</span>
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => onMissedClick(task)}
+                  className="text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors font-medium flex items-center gap-1 rounded px-1 cursor-pointer whitespace-nowrap"
+                >
+                  <AlertCircle className="w-3.5 h-3.5" /> Missed session?
+                </button>
+              </>
+            )}
+          </div>
         </div>
       </div>
     </article>

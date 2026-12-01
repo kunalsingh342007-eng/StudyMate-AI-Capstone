@@ -1,0 +1,699 @@
+# StudyMate AI — YPT-Inspired Study Productivity Integration
+
+## Role
+
+Act as a senior full-stack engineer, React architect, UI/UX designer, and software testing engineer. You are working on my existing project:
+
+**Project:** StudyMate AI Capstone  
+**Repository:** https://github.com/kunalsingh342007-eng/StudyMate-AI-Capstone  
+**Project title:** StudyMate AI: An Intelligent Study Planning and Learning Assistant
+
+**Known technology stack:** React, Vite, Express, and Google Gemini API. These are the expected technologies, not permission to assume that every part of the existing architecture is implemented exactly this way. Inspect the actual repository and verify the stack, dependencies, storage, routing, authentication, and API structure before making changes.
+
+Your task is to integrate a polished study productivity system inspired by the useful functionality of YeolPumTa (YPT), while preserving the identity, architecture, and existing functionality of StudyMate AI.
+
+## 1. Non-negotiable development rules
+
+1. Inspect the entire relevant project structure before modifying any files.
+2. Read `package.json`, application entry points, routing, shared components, styling, API routes, environment configuration, data models, and existing tests.
+3. Identify how user profiles, study plans, subjects, quizzes, and AI tutor conversations currently work.
+4. Determine the actual storage strategy. Reuse the existing database or persistence mechanism if present. Do not assume MongoDB, PostgreSQL, Firebase, Supabase, SQLite, or any other database exists.
+5. If the project has no persistent database, evaluate its current storage and deployment constraints before proposing the smallest safe persistence solution.
+6. Never replace an existing page, application shell, component, or backend service simply because a new implementation would be easier.
+7. Preserve all existing working features and their current integrations.
+8. Avoid unnecessary dependencies, duplicate state management, duplicate API endpoints, and parallel data models that represent the same information.
+9. Never expose Gemini API keys, database credentials, authentication secrets, or other private environment variables to the browser.
+10. Do not commit secrets, overwrite user data, delete files, or make destructive database migrations.
+11. Work incrementally. After each implementation milestone, run appropriate checks and fix regressions before proceeding.
+12. If repository access is unavailable, report the limitation and request the repository files or access needed. Never pretend to have inspected or tested code that you could not access.
+
+**First inspect and report. Do not start by rewriting the application.**
+
+## 2. Required workflow: inspect → plan → implement → test
+
+### Phase A — Repository audit
+
+Inspect the current codebase and identify:
+
+- Frontend framework, entry points, and route configuration.
+- Existing dashboard and navigation structure.
+- Existing component library, CSS framework, design tokens, fonts, and themes.
+- Current profile and authentication implementation, if present.
+- How the AI-generated study plan is stored and displayed.
+- Existing subject, course, task, quiz, and study-session data models.
+- Backend routes, controllers, middleware, and error-handling patterns.
+- Existing database, browser storage, or other persistence mechanisms.
+- Current API conventions and request validation.
+- Existing tests, build scripts, lint rules, and deployment configuration.
+- Any existing timer, planner, analytics, calendar, or progress components.
+- Accessibility, responsive design, and dark/light theme support.
+
+Inspect the README and deployment configuration when relevant. Do not print secret values from `.env` files.
+
+### Phase B — Present an implementation plan
+
+Before changing files, provide a concise but concrete audit report containing:
+
+1. Existing architecture and verified technology stack.
+2. Existing persistence strategy and its limitations.
+3. Existing features that must remain untouched or receive carefully scoped integration changes.
+4. Files and components that can be reused.
+5. Proposed new files and modifications, with reasons.
+6. Data model and API changes, if necessary.
+7. Security, deployment, and backward-compatibility risks.
+8. A milestone-based implementation and testing plan.
+
+Clearly distinguish verified facts from assumptions.
+
+If the coding environment supports approval checkpoints, wait for approval before making significant architectural changes, adding a new database, or performing migrations. For routine, backward-compatible changes, continue after presenting the plan if the environment permits.
+
+## 3. Feature A — Focus timer
+
+Build a fully functional study timer that supports both continuous study sessions and Pomodoro-style sessions.
+
+### A1. Timer controls
+
+Implement:
+
+- Start, pause, resume, and stop.
+- Reset before a session begins.
+- A clear countdown or elapsed-time display.
+- Configurable focus duration.
+- Configurable short and long breaks.
+- An option to use a continuous stopwatch instead of Pomodoro.
+- A visible current mode: Focus, Short Break, or Long Break.
+- A subject selector before starting a study session.
+- Optional task selection associated with the current session.
+- Clear confirmation before discarding an active session when necessary.
+
+Use sensible initial defaults, such as 25 minutes of focus and 5 minutes of short break, while allowing customization.
+
+Provide appropriate notifications when a session finishes, subject to browser permissions. The timer must remain usable if notifications are denied.
+
+### A2. Timer correctness
+
+Do not implement the timer using a simple counter that assumes every interval fires exactly once per second.
+
+Instead:
+
+- Store the session start timestamp and the relevant deadline or accumulated elapsed duration.
+- Calculate remaining time using timestamps.
+- Reconcile elapsed time after tab suspension, browser throttling, or temporary inactivity.
+- Prevent duplicate timers and multiple concurrent sessions for the same user.
+- Persist enough session state to recover safely after a page refresh.
+- Reconcile a running session after a browser restart when supported by the chosen storage architecture.
+- Handle background tabs without silently losing elapsed time.
+- Prevent negative durations and invalid state transitions.
+- Avoid recording time from a session that was never actually started.
+
+When a session is paused, exclude paused time from active study duration. When a break begins, do not count the break as focused study time.
+
+### A3. Session lifecycle
+
+Use an explicit and testable state model, such as:
+
+`idle → running → paused → running → completed`
+
+Support a deliberate stop or cancellation path.
+
+Each completed or intentionally stopped session should record:
+
+- Session ID.
+- User ID, if the application supports authenticated users.
+- Subject ID.
+- Optional task ID.
+- Session type.
+- Start timestamp.
+- End timestamp.
+- Actual focused duration in seconds.
+- Paused duration or pause metadata when needed.
+- Completion status.
+- Creation timestamp.
+
+For cancelled or abandoned sessions, define a consistent policy. Do not automatically count an entire planned Pomodoro duration if the student stops early.
+
+Use server timestamps where appropriate, validate durations on the server, and ensure interrupted sessions cannot be counted twice.
+
+For anonymous users, follow the existing application's identity and storage model rather than inventing an authentication system.
+
+### A4. Timer user experience
+
+The timer should be easy to understand at a glance:
+
+- Large, readable countdown.
+- Clear current subject and mode.
+- Prominent primary action.
+- Secondary pause, resume, and stop controls.
+- Visible session progress.
+- A compact indicator of today's accumulated focus time.
+- Responsive layout for desktop and mobile.
+- Accessible labels and keyboard-operable controls.
+
+Integrate the timer into the existing design system. Do not introduce a visually unrelated dashboard or unnecessary decorative animations.
+
+## 4. Feature B — Subject-wise study time tracking
+
+Integrate subject tracking with the existing profile and personalized study plan.
+
+### B1. Subject management
+
+Inspect whether subjects already exist in the application.
+
+If they do, reuse the existing subject records and identifiers. Do not create a separate subject system.
+
+If no suitable subject model exists, implement a minimal model compatible with the current architecture.
+
+Each subject should support, where appropriate:
+
+- Subject ID.
+- Subject name.
+- Optional color or icon.
+- Optional study goal.
+- Optional association with a course or semester.
+- Active or archived status.
+
+Provide subject selection in the focus timer and subject filters in the planner and statistics pages.
+
+Allow users to create, rename, and archive subjects if consistent with the existing application. Archiving a subject must not delete its historical study sessions.
+
+### B2. Subject-wise time calculation
+
+Calculate actual focused study duration from valid session records.
+
+Display:
+
+- Today's study time per subject.
+- Weekly study time per subject.
+- Monthly study time per subject.
+- Total completed sessions per subject.
+- Average session duration.
+- Progress against a user-defined subject goal, when configured.
+
+Use one canonical definition of focused time throughout the application.
+
+Do not add planned break time to study totals. Do not count a session twice when its timer completes or its data is synchronized.
+
+Define the reporting timezone consistently, preferably using the user's existing timezone setting if available. Otherwise, use a documented, consistent fallback.
+
+### B3. Historical accuracy
+
+Statistics must be derived from persisted session records rather than only from the current browser state.
+
+If the project has multiple clients or authenticated users, ensure records are scoped to the correct user. Never expose one user's study history to another user.
+
+## 5. Feature C — Daily study planner
+
+Create a daily planning experience that works with StudyMate's existing personalized AI study plan.
+
+### C1. Planner capabilities
+
+Users should be able to:
+
+- View today's tasks.
+- Create a task manually.
+- Edit a task.
+- Delete or archive a task using the application's established conventions.
+- Mark a task complete or incomplete.
+- Assign a subject.
+- Set a planned date and optional deadline.
+- Set an estimated duration.
+- Add a short description or topic.
+- Set priority.
+- Filter tasks by status, subject, and date.
+- View upcoming and overdue tasks.
+- See planned time compared with actual focused study time.
+
+Recommended task fields:
+
+- Task ID.
+- User ID, if applicable.
+- Title.
+- Optional description.
+- Subject ID.
+- Planned date.
+- Optional deadline.
+- Estimated duration in minutes.
+- Priority.
+- Completion status.
+- Completion timestamp.
+- Optional source-plan reference.
+- Created and updated timestamps.
+
+Follow existing naming conventions and data-model patterns rather than copying these fields blindly.
+
+### C2. Integration with the AI-generated study plan
+
+Preserve the current AI tutor and personalized study plan functionality.
+
+If the existing study plan contains recommended subjects, topics, or tasks, offer a way to add or convert them into daily planner tasks.
+
+Requirements:
+
+- Reuse existing plan data and identifiers where possible.
+- Allow the user to review AI suggestions before adding them to the planner.
+- Prevent accidental duplicate tasks when importing the same recommendation repeatedly.
+- Preserve the original AI plan.
+- Do not call Gemini on every dashboard render.
+- Do not introduce unnecessary Gemini API calls for ordinary task creation or completion.
+- Use the existing server-side Gemini integration only when AI functionality is genuinely needed.
+
+The planner must remain usable even if the Gemini API is unavailable.
+
+### C3. Planner and timer integration
+
+Users should be able to start a focus session from a task.
+
+When a task is selected:
+
+1. Associate the session with the task and its subject.
+2. Start or resume the appropriate timer.
+3. Record actual focused duration independently of estimated duration.
+4. Update task completion only when the user completes the task or the existing workflow explicitly requires it.
+5. Do not automatically mark a task complete simply because one timer session finishes.
+
+If a task is deleted or archived after historical sessions reference it, preserve historical session data and handle the missing task gracefully.
+
+### C4. Daily progress
+
+Display:
+
+- Tasks completed today.
+- Total tasks planned today.
+- Estimated study time.
+- Actual focused study time.
+- Remaining planned tasks.
+- Progress toward a daily study goal, if configured.
+
+Use accurate calculations and sensible empty states for days with no tasks or study sessions.
+
+## 6. Feature D — Study statistics and analytics
+
+Create a statistics page or section using the existing charting and UI libraries when suitable.
+
+Do not add a heavy charting library when an existing dependency already provides the required capabilities.
+
+### D1. Time filters
+
+Support:
+
+- Today.
+- Last 7 days.
+- Last 30 days.
+- Custom date range, if practical.
+
+Use consistent date boundaries and timezone rules across the dashboard, session history, and analytics.
+
+### D2. Required metrics
+
+Implement the following metrics:
+
+**Study duration**
+- Total actual focused time.
+- Average focused time per active study day.
+- Daily and weekly totals.
+- Comparison with the previous equivalent period where sufficient data exists.
+
+**Subject analytics**
+- Total focused time per subject.
+- Percentage of focused time spent on each subject.
+- Subject-wise session count.
+- Subject-goal completion, when a goal exists.
+
+**Consistency**
+- Number of days with at least one qualifying study session.
+- Current and longest study streak, using a documented rule.
+- A calendar heatmap of daily focused study time.
+
+**Planner analytics**
+- Tasks completed versus planned.
+- Task completion rate.
+- Estimated versus actual study time.
+- Overdue and incomplete task counts.
+
+Clearly distinguish between study time, break time, and planned duration.
+
+Do not show invented sample metrics as if they were the user's real results. For a new account, display zero-state or onboarding content.
+
+### D3. Visualizations
+
+Use appropriate charts:
+
+- Bar chart for daily or weekly study time.
+- Donut or horizontal bar chart for subject distribution.
+- Calendar heatmap for study consistency.
+- Compact progress indicators for goals and tasks.
+
+Provide accessible labels, readable tooltips, responsive sizing, and text alternatives for important data.
+
+Do not overload the dashboard with every chart. Put detailed analytics on a dedicated page or expandable section.
+
+### D4. Performance and correctness
+
+Prefer server-side aggregation when a persistent database and backend are already available and the data volume warrants it.
+
+For browser-only storage, compute statistics from validated local records.
+
+Avoid fetching every historical record repeatedly on every render. Use existing caching or query patterns if available, and invalidate or refresh affected metrics after sessions and tasks change.
+
+## 7. Persistence and backend integration
+
+This project may already have a storage solution. Inspect before deciding how to save data.
+
+### If a persistent database already exists
+
+- Reuse the current database connection, ORM, models, repositories, and migrations.
+- Add only the schema changes required by the new features.
+- Preserve existing records and relationships.
+- Add appropriate indexes for user, subject, session date, and planner queries.
+- Follow existing authentication and authorization patterns.
+- Validate inputs on the server.
+- Use transactions or equivalent safeguards where needed.
+- Handle duplicate requests and retries safely.
+
+### If the application currently uses browser storage
+
+- Identify which data is currently local and whether it is already user-specific.
+- Reuse the existing storage abstraction where practical.
+- Implement versioned data migrations if the existing format requires them.
+- Handle corrupted or incomplete records without crashing the app.
+- Do not silently clear or overwrite existing browser data.
+- Consider deployment limitations before choosing a new persistence mechanism.
+- Clearly document the limitations of browser-only storage, including its lack of cross-device synchronization.
+
+### If no suitable persistence mechanism exists
+
+Recommend the smallest reliable option compatible with the verified stack and deployment environment.
+
+Explain its impact on configuration, deployment, authentication, and data migration before implementing a significant architectural change.
+
+Do not introduce a database solely because the new features require records; first determine whether the existing architecture already provides an appropriate solution.
+
+### API conventions
+
+Follow the existing Express route and error-handling patterns.
+
+If REST endpoints are appropriate, use consistent, resource-oriented routes for:
+
+- Study sessions.
+- Subjects, if new endpoints are needed.
+- Planner tasks.
+- Statistics and aggregations.
+
+Example route shapes might include:
+
+- `GET /api/study-sessions`
+- `POST /api/study-sessions`
+- `PATCH /api/study-sessions/:id`
+- `GET /api/planner/tasks`
+- `POST /api/planner/tasks`
+- `PATCH /api/planner/tasks/:id`
+- `DELETE /api/planner/tasks/:id`
+- `GET /api/study-statistics`
+
+These are suggestions, not mandatory routes. Reuse existing endpoints and naming conventions wherever suitable.
+
+Ensure:
+
+- Server-side validation.
+- Proper HTTP status codes.
+- Consistent error response shapes.
+- Correct user scoping.
+- No client-controlled trust in session durations or ownership.
+- No accidental exposure of sensitive user information.
+- Appropriate protection against duplicate session submissions.
+
+Do not build an entirely new API architecture if the current one can be extended safely.
+
+## 8. UI/UX integration
+
+StudyMate must continue to feel like one coherent application.
+
+### Design principles
+
+- Preserve the existing brand identity and shared application shell.
+- Keep the interface clean, calm, and productivity-focused.
+- Reuse existing typography, spacing, buttons, cards, forms, and navigation.
+- Support the current light and dark themes if available.
+- Maintain responsive behavior on desktop, tablet, and mobile.
+- Prefer clear visual hierarchy over decorative elements.
+- Provide loading, error, empty, and success states.
+- Include confirmation for destructive actions where appropriate.
+- Use consistent icons and avoid mixing unrelated icon libraries.
+- Respect reduced-motion preferences.
+- Ensure forms and controls are keyboard accessible.
+
+### Suggested navigation
+
+Integrate into the existing navigation rather than replacing it blindly.
+
+Possible structure:
+
+- Home — personalized overview.
+- Focus — timer and active session.
+- Planner — daily tasks and schedule.
+- AI Tutor — existing feature.
+- Study Plan — existing personalized plan.
+- Quizzes — existing feature.
+- Progress — study statistics.
+- Profile and Settings — existing functionality.
+
+If the current application already has a suitable navigation layout, extend it with the minimum necessary changes.
+
+### Dashboard composition
+
+The home dashboard may include:
+
+1. Today's focused study time.
+2. Daily goal progress.
+3. A quick-start focus timer.
+4. Today's planned tasks.
+5. Subject-wise study summary.
+6. Recent study sessions.
+7. A small weekly progress visualization.
+
+Do not duplicate the entire statistics page on the dashboard.
+
+## 9. Preserve existing functionality
+
+These requirements are critical.
+
+### AI tutor
+
+- Preserve existing Gemini integration and prompt logic.
+- Preserve conversation flow and existing UI.
+- Do not move secret API keys into frontend code.
+- Handle API errors without affecting timer or planner features.
+
+### Personalized study plan
+
+- Preserve existing plan generation, editing, and display.
+- Add optional conversion of recommended activities into planner tasks.
+- Do not replace existing plans with a new schema without a migration plan.
+
+### User profile
+
+- Preserve existing profile fields, editing behavior, and user identity.
+- Reuse the current user ID and subject relationships.
+- Do not create duplicate profile records.
+
+### Quiz functionality
+
+- Preserve quiz generation, attempts, results, scoring, and existing routes.
+- Ensure the new navigation does not break quiz access.
+- Do not modify quiz business logic unless an identified integration requirement makes it necessary.
+
+### Existing deployment
+
+- Preserve the existing deployment configuration wherever possible.
+- Verify that Vite frontend requests reach the correct Express endpoints in development and production.
+- Do not assume Vercel, Render, or any other hosting platform is currently configured in a particular way.
+- Keep environment variable names consistent with the existing project.
+- Do not commit `.env` secrets.
+
+## 10. Testing requirements
+
+Write or extend tests using the project's existing testing tools. Do not add a new test framework unnecessarily.
+
+### Timer tests
+
+Verify:
+
+- Starting a timer.
+- Pausing and resuming.
+- Accurate elapsed-time calculation.
+- Switching between focus and breaks.
+- Stopping early.
+- Refresh and recovery behavior.
+- Browser tab suspension or delayed timer callbacks.
+- Prevention of duplicate sessions.
+- Correct exclusion of break and paused time.
+- Correct handling of completed and abandoned sessions.
+
+Use controlled clocks or fake timers where supported. Avoid tests that depend on real waiting.
+
+### Planner tests
+
+Verify:
+
+- Creating and editing tasks.
+- Deleting or archiving tasks.
+- Marking tasks complete and incomplete.
+- Subject and date filtering.
+- Starting a session from a task.
+- Avoiding duplicate imports from the AI plan.
+- Correct behavior for overdue tasks and empty states.
+
+### Statistics tests
+
+Verify:
+
+- Daily, weekly, and monthly boundaries.
+- Subject-wise duration aggregation.
+- Correct treatment of paused sessions and breaks.
+- Streak calculation.
+- Task completion rate.
+- Empty data and invalid records.
+- Timezone and daylight-saving behavior where relevant to the selected reporting strategy.
+
+### Integration and regression tests
+
+Verify:
+
+- Existing profile functionality.
+- Existing AI tutor functionality.
+- Existing personalized study plan functionality.
+- Existing quiz flows.
+- Authentication and data ownership, if present.
+- API validation and error handling.
+- Frontend build and existing lint rules.
+
+Do not claim that a test passed unless it was actually executed and its result was checked.
+
+## 11. Implementation milestones
+
+Execute the work in the following order.
+
+### Milestone 1 — Audit and architecture
+
+- Inspect the repository.
+- Report current architecture and persistence.
+- Identify reusable components.
+- Present the implementation plan.
+- Make no destructive changes.
+
+**Exit condition:** The implementation approach is based on verified repository information.
+
+### Milestone 2 — Data model and timer foundation
+
+- Add the minimum required session model and persistence.
+- Implement the timer state machine.
+- Implement timestamp-based duration calculation.
+- Support recovery and safe session finalization.
+- Add timer unit tests.
+
+**Exit condition:** Timer behavior is correct and session data can be saved safely.
+
+### Milestone 3 — Subject tracking and daily planner
+
+- Reuse or extend the existing subject model.
+- Implement task CRUD operations.
+- Connect sessions to subjects and optional tasks.
+- Integrate existing study-plan recommendations where feasible.
+- Add persistence and integration tests.
+
+**Exit condition:** Users can create tasks, select subjects, complete sessions, and review recorded time.
+
+### Milestone 4 — Statistics and dashboard integration
+
+- Add the required date filters.
+- Implement accurate aggregations.
+- Build the study statistics page.
+- Integrate compact productivity summaries into the existing dashboard.
+- Verify theme and responsive behavior.
+
+**Exit condition:** All metrics are based on actual persisted data and are consistent across pages.
+
+### Milestone 5 — Regression, polish, and deployment readiness
+
+- Run the project's test suite.
+- Run the production build and lint checks.
+- Resolve regressions introduced by the implementation.
+- Verify existing AI tutor, study plan, profile, and quiz flows.
+- Verify environment configuration and production API behavior.
+- Document any deployment configuration changes.
+
+**Exit condition:** The new features and existing functionality work together, and outstanding limitations are documented.
+
+## 12. Final report requirements
+
+After implementation, provide a clear report with:
+
+### A. Repository findings
+- Actual stack.
+- Existing storage/database.
+- Relevant existing architecture.
+
+### B. Features implemented
+- Timer.
+- Subject-wise time tracking.
+- Daily planner.
+- Statistics.
+
+Mark anything incomplete explicitly.
+
+### C. Files changed
+For each important file, explain:
+- Whether it was created or modified.
+- What it does.
+- Why the change was necessary.
+
+### D. Persistence and API changes
+- Data models.
+- Routes and validation.
+- Migrations, if any.
+- Environment variables or deployment settings required.
+
+Never disclose secret values.
+
+### E. Test results
+Report actual results for:
+- Unit tests.
+- Integration tests.
+- Lint checks.
+- Production build.
+- Existing-feature regression checks.
+
+Clearly distinguish passed, failed, skipped, and not run.
+
+### F. How to run
+Provide exact commands based on the actual repository scripts, including any necessary frontend and backend commands.
+
+Explain any required environment setup without exposing credentials.
+
+### G. Known limitations
+Document incomplete features, browser restrictions, storage limitations, and any manual deployment steps.
+
+### H. Git safety
+- Summarize modified and newly created files.
+- Do not commit or push without explicit authorization.
+- Do not discard unrelated changes.
+- Do not reset branches, overwrite user changes, or delete data.
+- Provide a suggested commit message only after verification.
+
+## Definition of done
+
+The task is complete only when:
+
+- The repository was inspected before implementation.
+- Existing application features remain functional.
+- Focus sessions record accurate actual study duration.
+- Study time is tracked by subject.
+- Daily tasks can be created, updated, completed, and persisted using the verified storage strategy.
+- Statistics accurately reflect recorded sessions and planner tasks.
+- Existing AI tutor, personalized study plan, profile, and quizzes continue to work.
+- Responsive UI, loading states, error handling, and empty states are implemented.
+- Appropriate automated tests have been run.
+- The production build succeeds, or any failure is explicitly documented.
+- The final report lists actual changes and test results.
+
+**Final instruction:** Begin with Milestone 1. Inspect the existing repository and present your findings and proposed implementation plan before making code changes. Implement only the changes needed to achieve the requested features. Prioritize correctness, backward compatibility, maintainability, and a polished student experience over unnecessary complexity.

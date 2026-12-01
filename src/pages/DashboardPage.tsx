@@ -13,6 +13,7 @@ import {
   AlertTriangle,
   SlidersHorizontal,
   UserCheck,
+  Timer,
 } from 'lucide-react';
 import { useStorage } from '../hooks/useStorage';
 import { PriorityCard } from '../components/dashboard/PriorityCard';
@@ -20,6 +21,8 @@ import { StatsGrid } from '../components/dashboard/StatsGrid';
 import { ScheduleList } from '../components/dashboard/ScheduleList';
 import { LearningMap } from '../components/dashboard/LearningMap';
 import { NextBestAction } from '../components/dashboard/NextBestAction';
+import { FocusTimerWidget } from '../components/focus/FocusTimerWidget';
+import { ProgressMeter } from '../components/ui/Common';
 import { AdaptiveModal } from '../components/planner/AdaptiveModal';
 import { OnboardingFlow } from '../components/onboarding/OnboardingFlow';
 import { CreateTaskModal } from '../components/planner/CreateTaskModal';
@@ -27,6 +30,12 @@ import { Banner } from '../components/layout/Banner';
 import { StudyPlan, StudyTask, AdaptedPlanResponse, UserProfile } from '../types';
 import { MasteryEngine } from '../services/learning/masteryEngine';
 import { calculateProfileCompletion } from '../services/learning/profileUtils';
+import {
+  buildStudyAnalyticsReport,
+  getSessionFocusedSeconds,
+} from '../services/analytics/studyAnalytics';
+import { SUBJECT_COLOR_CLASSES } from '../services/subjects/subjectService';
+import { formatFocusedDuration } from '../utils/dateUtils';
 import { StorageService } from '../services/storage/storageService';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -48,6 +57,8 @@ export const DashboardPage: React.FC = () => {
     spacedReviews,
     quizHistory,
     studySessions,
+    subjects,
+    dailyTasks,
     notes,
     completeSpacedReview,
     updateTaskStatus,
@@ -213,13 +224,16 @@ export const DashboardPage: React.FC = () => {
     });
 
     studySessions.slice(0, 3).forEach((s) => {
+      const secs = getSessionFocusedSeconds(s);
       items.push({
         id: `session-${s.id}`,
-        title: `Focus Session: ${s.topic}`,
-        desc: `${s.actualMinutes} min logged${s.notes ? ` · ${s.notes}` : ''}`,
+        title: `Focus Session: ${s.subject || s.topic}`,
+        desc: `${secs > 0 ? formatFocusedDuration(secs) : `${s.actualMinutes}m`} logged${
+          s.notes ? ` · ${s.notes}` : ''
+        }`,
         timestamp: new Date(s.completedAt).getTime() || 0,
         type: 'session',
-        route: `/planner`,
+        route: `/focus`,
       });
     });
 
@@ -236,6 +250,24 @@ export const DashboardPage: React.FC = () => {
 
     return items.sort((a, b) => b.timestamp - a.timestamp).slice(0, 4);
   }, [quizHistory, studySessions, notes]);
+
+  const weeklyProductivity = useMemo(
+    () =>
+      buildStudyAnalyticsReport({
+        sessions: studySessions,
+        subjects,
+        dailyTasks,
+        activePlan,
+        range: '7d',
+      }),
+    [studySessions, subjects, dailyTasks, activePlan]
+  );
+
+  const dailyGoalSeconds = Math.max(1, (activeUserProfile.dailyGoalHours || 2) * 3600);
+  const todayGoalProgressPct = Math.min(
+    100,
+    Math.round((weeklyProductivity.planner.todayActualFocusedSeconds / dailyGoalSeconds) * 100)
+  );
 
   // Quick context chips derived strictly from user's own subjects/plan/reviews
   const contextualQuickActions = useMemo(() => {
@@ -591,7 +623,82 @@ export const DashboardPage: React.FC = () => {
         </div>
       </div>
 
-      {/* E. Progress Overview (Real indicators only) */}
+      {/* E. Focus & Daily Productivity Summary */}
+      <section aria-label="Focus and Daily Productivity" className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        <div className="lg:col-span-5">
+          <FocusTimerWidget compact />
+        </div>
+
+        <div className="lg:col-span-7 bg-white dark:bg-[#0F1D32] rounded-2xl border border-[#E5E1D6] dark:border-[#1E2F47] p-5 flex flex-col justify-between space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5E1D6] dark:border-[#1E2F47] pb-2.5">
+            <span className="text-[11px] font-mono font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+              <BarChart3 className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+              <span>Daily Focus &amp; Subject Snapshot</span>
+            </span>
+            <Link
+              to="/progress"
+              className="text-[11px] font-semibold text-teal-700 dark:text-teal-400 hover:underline flex items-center gap-1"
+            >
+              <span>Full Analytics</span>
+              <ArrowRight className="w-3 h-3" />
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-3 gap-3 text-xs">
+            <div className="p-3 rounded-xl bg-[#F7F5EF] dark:bg-[#16263D] border border-[#E5E1D6] dark:border-[#1E2F47]">
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 block">Today Focused</span>
+              <strong className="text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                {formatFocusedDuration(weeklyProductivity.planner.todayActualFocusedSeconds)}
+              </strong>
+            </div>
+            <div className="p-3 rounded-xl bg-[#F7F5EF] dark:bg-[#16263D] border border-[#E5E1D6] dark:border-[#1E2F47]">
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 block">Today Tasks</span>
+              <strong className="text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                {weeklyProductivity.planner.todayCompletedTasks}/{weeklyProductivity.planner.todayTotalTasks}
+              </strong>
+            </div>
+            <div className="p-3 rounded-xl bg-[#F7F5EF] dark:bg-[#16263D] border border-[#E5E1D6] dark:border-[#1E2F47]">
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 block">7-Day Total</span>
+              <strong className="text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                {formatFocusedDuration(weeklyProductivity.totalFocusedSeconds)}
+              </strong>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex justify-between text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
+              <span>Daily Goal ({activeUserProfile.dailyGoalHours || 2}h target)</span>
+              <span className="font-mono font-bold">{todayGoalProgressPct}%</span>
+            </div>
+            <ProgressMeter value={todayGoalProgressPct} tone="teal" label="Daily study goal progress" />
+          </div>
+
+          {weeklyProductivity.subjectBreakdown.length > 0 ? (
+            <div className="flex flex-wrap gap-3 text-xs pt-1">
+              {weeklyProductivity.subjectBreakdown.slice(0, 3).map((subj) => {
+                const colors =
+                  SUBJECT_COLOR_CLASSES[subj.colorToken] || SUBJECT_COLOR_CLASSES.teal;
+                return (
+                  <div
+                    key={subj.subjectId}
+                    className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300 tabular-nums"
+                  >
+                    <span className={`w-2 h-2 rounded-full ${colors.dot}`} />
+                    <span className="font-semibold">{subj.subjectName}:</span>
+                    <span className="font-mono">{formatFocusedDuration(subj.weeklyFocusedSeconds)} (7d)</span>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Start a focus timer session or add daily tasks to populate your 7-day subject summary.
+            </p>
+          )}
+        </div>
+      </section>
+
+      {/* F. Progress Overview (Real indicators only) */}
       <section aria-labelledby="progress-overview-heading" className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 id="progress-overview-heading" className="text-sm font-mono font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -633,6 +740,7 @@ export const DashboardPage: React.FC = () => {
             <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Quick Launch</h3>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
               {[
+                { label: 'Focus Timer', to: '/focus', icon: Timer },
                 { label: 'AI Explainer', to: '/explain', icon: Sparkles },
                 { label: 'Practice Quiz', to: '/quiz', icon: HelpCircle },
                 { label: 'Study Planner', to: '/planner', icon: Calendar },

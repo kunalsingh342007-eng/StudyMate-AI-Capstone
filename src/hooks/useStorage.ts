@@ -20,6 +20,10 @@ import {
   TutorMessage,
   StudyNote,
   UserProfile,
+  StudySubject,
+  DailyTask,
+  ActiveTimerState,
+  TaskPriority,
 } from '../types';
 
 export function useStorage() {
@@ -32,6 +36,11 @@ export function useStorage() {
   const [mistakes, setMistakesState] = useState<QuestionMistake[]>(() => StorageService.getMistakes());
   const [spacedReviews, setSpacedReviewsState] = useState<SpacedReviewItem[]>(() => StorageService.getSpacedReviews());
   const [studySessions, setStudySessionsState] = useState<StudySessionRecord[]>(() => StorageService.getStudySessions());
+  const [subjects, setSubjectsState] = useState<StudySubject[]>(() => StorageService.getSubjects());
+  const [dailyTasks, setDailyTasksState] = useState<DailyTask[]>(() => StorageService.getDailyTasks());
+  const [activeTimerState, setActiveTimerStateValue] = useState<ActiveTimerState | null>(() =>
+    StorageService.getActiveTimerState()
+  );
   const [syllabus, setSyllabusState] = useState<SyllabusStructure | null>(() => StorageService.getSyllabus());
   const [materials, setMaterialsState] = useState<StudyMaterial[]>(() => StorageService.getMaterials());
   const [flashcards, setFlashcardsState] = useState<Flashcard[]>(() => StorageService.getFlashcards());
@@ -51,6 +60,9 @@ export function useStorage() {
     setMistakesState(StorageService.getMistakes());
     setSpacedReviewsState(StorageService.getSpacedReviews());
     setStudySessionsState(StorageService.getStudySessions());
+    setSubjectsState(StorageService.getSubjects());
+    setDailyTasksState(StorageService.getDailyTasks());
+    setActiveTimerStateValue(StorageService.getActiveTimerState());
     setSyllabusState(StorageService.getSyllabus());
     setMaterialsState(StorageService.getMaterials());
     setFlashcardsState(StorageService.getFlashcards());
@@ -148,7 +160,109 @@ export function useStorage() {
   }, []);
 
   const logStudySession = useCallback((session: Omit<StudySessionRecord, 'id' | 'completedAt'>) => {
-    return StorageService.logStudySession(session);
+    const saved = StorageService.logStudySession(session);
+    const uid = auth?.currentUser?.uid;
+    if (uid && saved) {
+      FirestoreService.saveStudySession(uid, saved).catch(() => {});
+    }
+    return saved;
+  }, []);
+
+  const saveSubject = useCallback(
+    (input: {
+      id?: string;
+      name: string;
+      colorToken?: StudySubject['colorToken'];
+      icon?: string;
+      dailyGoalMinutes?: number;
+      weeklyGoalMinutes?: number;
+      courseOrSemester?: string;
+      archived?: boolean;
+    }) => {
+      const saved = StorageService.saveSubject(input);
+      const uid = auth?.currentUser?.uid;
+      if (uid && saved) {
+        const updatedProfile = StorageService.getUserProfile();
+        FirestoreService.saveSubject(uid, saved).catch(() => {});
+        FirestoreService.saveUserProfile(uid, { subjects: updatedProfile.subjects }).catch(() => {});
+      }
+      return saved;
+    },
+    []
+  );
+
+  const archiveSubject = useCallback((subjectId: string, archived: boolean = true) => {
+    const updated = StorageService.archiveSubject(subjectId, archived);
+    const uid = auth?.currentUser?.uid;
+    if (uid && updated) {
+      const updatedProfile = StorageService.getUserProfile();
+      FirestoreService.saveSubject(uid, updated).catch(() => {});
+      FirestoreService.saveUserProfile(uid, { subjects: updatedProfile.subjects }).catch(() => {});
+    }
+    return updated;
+  }, []);
+
+  const createDailyTask = useCallback(
+    (input: {
+      title: string;
+      description?: string;
+      topic?: string;
+      subjectId?: string;
+      subjectName: string;
+      plannedDate?: string;
+      deadline?: string;
+      estimatedMinutes?: number;
+      priority?: TaskPriority;
+      sourcePlanId?: string;
+      sourcePlanTaskId?: string;
+    }) => {
+      const created = StorageService.createDailyTask(input);
+      const uid = auth?.currentUser?.uid;
+      if (uid && created) {
+        FirestoreService.saveDailyTask(uid, created).catch(() => {});
+        const ensured = StorageService.getSubjects().find((s) => s.id === created.subjectId);
+        if (ensured) {
+          FirestoreService.saveSubject(uid, ensured).catch(() => {});
+        }
+      }
+      return created;
+    },
+    []
+  );
+
+  const updateDailyTask = useCallback(
+    (taskId: string, patch: Partial<Omit<DailyTask, 'id' | 'createdAt'>>) => {
+      const updated = StorageService.updateDailyTask(taskId, patch);
+      const uid = auth?.currentUser?.uid;
+      if (uid && updated) {
+        FirestoreService.saveDailyTask(uid, updated).catch(() => {});
+      }
+      return updated;
+    },
+    []
+  );
+
+  const deleteDailyTask = useCallback((taskId: string) => {
+    StorageService.deleteDailyTask(taskId);
+    const uid = auth?.currentUser?.uid;
+    if (uid) {
+      FirestoreService.deleteDailyTask(uid, taskId).catch(() => {});
+    }
+  }, []);
+
+  const importTasksFromStudyPlan = useCallback((plan: StudyPlan, taskIds?: string[]) => {
+    const res = StorageService.importTasksFromStudyPlan(plan, taskIds);
+    const uid = auth?.currentUser?.uid;
+    if (uid && res.added.length > 0) {
+      Promise.all(
+        res.added.map((t) => FirestoreService.saveDailyTask(uid, t).catch(() => {}))
+      ).catch(() => {});
+    }
+    return res;
+  }, []);
+
+  const saveActiveTimerState = useCallback((state: ActiveTimerState | null) => {
+    StorageService.saveActiveTimerState(state);
   }, []);
 
   const saveSyllabus = useCallback((syl: SyllabusStructure) => {
@@ -222,6 +336,9 @@ export function useStorage() {
     mistakes,
     spacedReviews,
     studySessions,
+    subjects,
+    dailyTasks,
+    activeTimerState,
     syllabus,
     materials,
     flashcards,
@@ -241,6 +358,13 @@ export function useStorage() {
     resolveMistake,
     completeSpacedReview,
     logStudySession,
+    saveSubject,
+    archiveSubject,
+    createDailyTask,
+    updateDailyTask,
+    deleteDailyTask,
+    importTasksFromStudyPlan,
+    saveActiveTimerState,
     saveSyllabus,
     saveMaterial,
     deleteMaterial,

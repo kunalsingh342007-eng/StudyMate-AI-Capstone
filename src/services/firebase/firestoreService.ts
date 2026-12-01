@@ -11,7 +11,13 @@ import {
   getDocFromServer,
 } from 'firebase/firestore';
 import { auth, db, isFirebaseConfigured } from './firebase';
-import { StudyPlan, UserProfile } from '../../types';
+import {
+  DailyTask,
+  StudyPlan,
+  StudySessionRecord,
+  StudySubject,
+  UserProfile,
+} from '../../types';
 
 export interface FirestorePreferences {
   theme: 'light' | 'dark' | 'system';
@@ -433,6 +439,190 @@ export class FirestoreService {
       if (error?.code !== 'permission-denied') {
         throw error;
       }
+    }
+  }
+
+  /**
+   * Fetch user subjects from users/{uid}/subjects.
+   */
+  static async getSubjects(uid: string): Promise<StudySubject[]> {
+    if (!db || !isFirebaseConfigured || !uid) return [];
+    const path = `users/${uid}/subjects`;
+    try {
+      const colRef = collection(db, 'users', uid, 'subjects');
+      const snapshot = await getDocs(colRef);
+      const list: StudySubject[] = [];
+      snapshot.forEach((docSnap) => {
+        const d = docSnap.data();
+        if (d && d.name) {
+          list.push({
+            id: String(d.id || docSnap.id),
+            userId: uid,
+            name: String(d.name),
+            colorToken: d.colorToken || 'teal',
+            icon: d.icon,
+            dailyGoalMinutes: typeof d.dailyGoalMinutes === 'number' ? d.dailyGoalMinutes : undefined,
+            weeklyGoalMinutes: typeof d.weeklyGoalMinutes === 'number' ? d.weeklyGoalMinutes : undefined,
+            courseOrSemester: d.courseOrSemester,
+            archived: Boolean(d.archived),
+            createdAt: String(d.createdAt || new Date().toISOString()),
+            updatedAt: String(d.updatedAt || new Date().toISOString()),
+          });
+        }
+      });
+      return list;
+    } catch (error) {
+      console.warn('[Firestore] Error loading subjects:', formatFirestoreError(error, OperationType.LIST, path));
+      return [];
+    }
+  }
+
+  static async saveSubject(uid: string, subject: StudySubject): Promise<void> {
+    if (!db || !isFirebaseConfigured || !uid || !subject?.id) return;
+    const path = `users/${uid}/subjects/${subject.id}`;
+    try {
+      await setDoc(
+        doc(db, 'users', uid, 'subjects', subject.id),
+        stripUndefined({
+          ...subject,
+          userId: uid,
+        }),
+        { merge: true }
+      );
+    } catch (error) {
+      console.warn('[Firestore] Could not save subject:', formatFirestoreError(error, OperationType.WRITE, path));
+    }
+  }
+
+  /**
+   * Fetch user daily planner tasks from users/{uid}/tasks.
+   */
+  static async getDailyTasks(uid: string): Promise<DailyTask[]> {
+    if (!db || !isFirebaseConfigured || !uid) return [];
+    const path = `users/${uid}/tasks`;
+    try {
+      const colRef = collection(db, 'users', uid, 'tasks');
+      const snapshot = await getDocs(colRef);
+      const list: DailyTask[] = [];
+      snapshot.forEach((docSnap) => {
+        const d = docSnap.data();
+        if (d && d.title && d.plannedDate) {
+          list.push({
+            id: String(d.id || docSnap.id),
+            userId: uid,
+            title: String(d.title),
+            description: d.description,
+            topic: d.topic,
+            subjectId: String(d.subjectId || 'subj-general'),
+            subjectName: String(d.subjectName || 'General Study'),
+            plannedDate: String(d.plannedDate),
+            deadline: d.deadline,
+            estimatedMinutes: Number(d.estimatedMinutes) || 30,
+            priority: d.priority || 'Medium',
+            status: d.status || 'pending',
+            completedAt: d.completedAt,
+            sourcePlanId: d.sourcePlanId,
+            sourcePlanTaskId: d.sourcePlanTaskId,
+            createdAt: String(d.createdAt || new Date().toISOString()),
+            updatedAt: String(d.updatedAt || new Date().toISOString()),
+          });
+        }
+      });
+      return list;
+    } catch (error) {
+      console.warn('[Firestore] Error loading daily tasks:', formatFirestoreError(error, OperationType.LIST, path));
+      return [];
+    }
+  }
+
+  static async saveDailyTask(uid: string, task: DailyTask): Promise<void> {
+    if (!db || !isFirebaseConfigured || !uid || !task?.id) return;
+    const path = `users/${uid}/tasks/${task.id}`;
+    try {
+      await setDoc(
+        doc(db, 'users', uid, 'tasks', task.id),
+        stripUndefined({
+          ...task,
+          userId: uid,
+        }),
+        { merge: true }
+      );
+    } catch (error) {
+      console.warn('[Firestore] Could not save daily task:', formatFirestoreError(error, OperationType.WRITE, path));
+    }
+  }
+
+  static async deleteDailyTask(uid: string, taskId: string): Promise<void> {
+    if (!db || !isFirebaseConfigured || !uid || !taskId) return;
+    const path = `users/${uid}/tasks/${taskId}`;
+    try {
+      await deleteDoc(doc(db, 'users', uid, 'tasks', taskId));
+    } catch (error) {
+      console.warn('[Firestore] Could not delete daily task:', formatFirestoreError(error, OperationType.DELETE, path));
+    }
+  }
+
+  /**
+   * Fetch user focus sessions from users/{uid}/studySessions.
+   */
+  static async getStudySessions(uid: string): Promise<StudySessionRecord[]> {
+    if (!db || !isFirebaseConfigured || !uid) return [];
+    const path = `users/${uid}/studySessions`;
+    try {
+      const colRef = collection(db, 'users', uid, 'studySessions');
+      const q = query(colRef, orderBy('completedAt', 'desc'));
+      const snapshot = await getDocs(q);
+      const list: StudySessionRecord[] = [];
+      snapshot.forEach((docSnap) => {
+        const d = docSnap.data();
+        if (d && d.topic && d.date) {
+          list.push({
+            id: String(d.id || docSnap.id),
+            userId: uid,
+            topic: String(d.topic),
+            subject: d.subject,
+            subjectId: d.subjectId,
+            taskId: d.taskId,
+            taskTitle: d.taskTitle,
+            sessionType: d.sessionType,
+            startTimestamp: d.startTimestamp,
+            endTimestamp: d.endTimestamp,
+            actualSeconds: typeof d.actualSeconds === 'number' ? d.actualSeconds : undefined,
+            actualMinutes: Number(d.actualMinutes) || 0,
+            plannedMinutes: typeof d.plannedMinutes === 'number' ? d.plannedMinutes : undefined,
+            pausedDurationSeconds:
+              typeof d.pausedDurationSeconds === 'number' ? d.pausedDurationSeconds : undefined,
+            pauseCount: typeof d.pauseCount === 'number' ? d.pauseCount : undefined,
+            completionStatus: d.completionStatus,
+            clientSessionKey: d.clientSessionKey,
+            date: String(d.date),
+            notes: d.notes,
+            confidenceRating: d.confidenceRating,
+            completedAt: String(d.completedAt || new Date().toISOString()),
+          });
+        }
+      });
+      return list;
+    } catch (error) {
+      console.warn('[Firestore] Error loading study sessions:', formatFirestoreError(error, OperationType.LIST, path));
+      return [];
+    }
+  }
+
+  static async saveStudySession(uid: string, session: StudySessionRecord): Promise<void> {
+    if (!db || !isFirebaseConfigured || !uid || !session?.id) return;
+    const path = `users/${uid}/studySessions/${session.id}`;
+    try {
+      await setDoc(
+        doc(db, 'users', uid, 'studySessions', session.id),
+        stripUndefined({
+          ...session,
+          userId: uid,
+        }),
+        { merge: true }
+      );
+    } catch (error) {
+      console.warn('[Firestore] Could not save study session:', formatFirestoreError(error, OperationType.WRITE, path));
     }
   }
 }

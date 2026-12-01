@@ -7,6 +7,10 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isValidId(idVal) {
+      return idVal is string && idVal.size() > 0 && idVal.size() <= 128 && idVal.matches('^[a-zA-Z0-9_-]+$');
+    }
+
     function isOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
     }
@@ -55,9 +59,45 @@ service cloud.firestore {
         allow read, write: if isOwner(userId);
       }
 
-      // Individual study tasks: users/{userId}/tasks/{taskId}
+      // Canonical subjects: users/{userId}/subjects/{subjectId}
+      match /subjects/{subjectId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(subjectId);
+        allow create, update: if isOwner(userId)
+                              && isValidId(subjectId)
+                              && request.resource.data.id == subjectId
+                              && request.resource.data.name is string
+                              && request.resource.data.name.size() > 0
+                              && request.resource.data.name.size() <= 120
+                              && request.resource.data.archived is bool
+                              && (!('userId' in request.resource.data) || request.resource.data.userId == userId);
+      }
+
+      // Daily planner & study tasks: users/{userId}/tasks/{taskId}
       match /tasks/{taskId} {
-        allow read, write: if isOwner(userId);
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(taskId);
+        allow create, update: if isOwner(userId)
+                              && isValidId(taskId)
+                              && (!('userId' in request.resource.data) || request.resource.data.userId == userId);
+      }
+
+      // Focus timer study sessions: users/{userId}/studySessions/{sessionId}
+      match /studySessions/{sessionId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(sessionId);
+        allow create, update: if isOwner(userId)
+                              && isValidId(sessionId)
+                              && request.resource.data.id == sessionId
+                              && request.resource.data.actualMinutes is number
+                              && request.resource.data.actualMinutes >= 0
+                              && request.resource.data.actualMinutes <= 1440
+                              && (!('actualSeconds' in request.resource.data) || (
+                                request.resource.data.actualSeconds is number
+                                && request.resource.data.actualSeconds >= 0
+                                && request.resource.data.actualSeconds <= 86400
+                              ))
+                              && (!('userId' in request.resource.data) || request.resource.data.userId == userId);
       }
 
       // Study notes: users/{userId}/notes/{noteId}

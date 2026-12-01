@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Filter,
@@ -8,6 +8,9 @@ import {
   Calendar,
   Wrench,
   ListPlus,
+  CheckSquare,
+  Download,
+  Clock,
 } from 'lucide-react';
 import { useStorage } from '../hooks/useStorage';
 import { useAuth } from '../context/AuthContext';
@@ -17,11 +20,23 @@ import { PlanForm } from '../components/planner/PlanForm';
 import { PlanReviewPanel } from '../components/planner/PlanReviewPanel';
 import { ManualScheduleBuilder } from '../components/planner/ManualScheduleBuilder';
 import { CreateTaskModal } from '../components/planner/CreateTaskModal';
+import { DailyTaskModal } from '../components/planner/DailyTaskModal';
+import { DailyTaskCard } from '../components/planner/DailyTaskCard';
+import { ImportPlanTasksModal } from '../components/planner/ImportPlanTasksModal';
 import { TaskCard } from '../components/planner/TaskCard';
 import { AdaptiveModal } from '../components/planner/AdaptiveModal';
 import { Banner } from '../components/layout/Banner';
-import { PageHeader, StudioPanel, ProgressMeter } from '../components/ui/Common';
-import { StudyPlan, StudyPlanRequest, StudyTask, AdaptedPlanResponse, TaskPriority } from '../types';
+import { PageHeader, StudioPanel, ProgressMeter, EmptyState } from '../components/ui/Common';
+import {
+  StudyPlan,
+  StudyPlanRequest,
+  StudyTask,
+  AdaptedPlanResponse,
+  TaskPriority,
+  DailyTask,
+} from '../types';
+import { formatFocusedDuration, formatLocalDateKey, isValidDateKey } from '../utils/dateUtils';
+import { getSessionFocusedSeconds, resolveSessionDateKey } from '../services/analytics/studyAnalytics';
 
 export const PlannerPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -29,12 +44,20 @@ export const PlannerPage: React.FC = () => {
     activePlan,
     savedPlans,
     userProfile,
+    subjects,
+    dailyTasks,
+    studySessions,
     setActivePlan,
     addTaskToActivePlan,
     updateTaskStatus,
     updateTaskNotes,
     deletePlan,
     saveUserProfile,
+    saveSubject,
+    createDailyTask,
+    updateDailyTask,
+    deleteDailyTask,
+    importTasksFromStudyPlan,
   } = useStorage();
   const { updateProfile } = useAuth();
   const { showToast } = useToast();
@@ -46,6 +69,15 @@ export const PlannerPage: React.FC = () => {
   const [showCreateTaskModal, setShowCreateTaskModal] = useState(
     () => searchParams.get('action') === 'new-task'
   );
+  const [showDailyTaskModal, setShowDailyTaskModal] = useState(false);
+  const [editingDailyTask, setEditingDailyTask] = useState<DailyTask | null>(null);
+  const [showImportModal, setShowImportModal] = useState(false);
+
+  const [dailyView, setDailyView] = useState<'today' | 'upcoming' | 'overdue' | 'all' | 'archived'>('today');
+  const [dailySubjectFilter, setDailySubjectFilter] = useState<string>('all');
+  const [dailyStatusFilter, setDailyStatusFilter] = useState<'all' | 'pending' | 'completed'>('all');
+  const [dailyDateFilter, setDailyDateFilter] = useState<string>('');
+
   const [isGenerating, setIsGenerating] = useState(false);
   const [draftPlan, setDraftPlan] = useState<StudyPlan | null>(null);
   const [lastRequest, setLastRequest] = useState<StudyPlanRequest | null>(null);
@@ -218,6 +250,101 @@ export const PlannerPage: React.FC = () => {
       label: 'Undo',
       onClick: () => setActivePlan(deletedSnapshot),
     });
+  };
+
+  const todayKey = formatLocalDateKey(new Date());
+
+  const subjectById = useMemo(() => {
+    const map = new Map<string, (typeof subjects)[number]>();
+    subjects.forEach((s) => map.set(s.id, s));
+    return map;
+  }, [subjects]);
+
+  const taskFocusedSecondsMap = useMemo(() => {
+    const map = new Map<string, number>();
+    studySessions.forEach((s) => {
+      if (!s.taskId) return;
+      const secs = getSessionFocusedSeconds(s);
+      if (secs <= 0) return;
+      map.set(s.taskId, (map.get(s.taskId) || 0) + secs);
+    });
+    return map;
+  }, [studySessions]);
+
+  const dailySummary = useMemo(() => {
+    const nonArchived = dailyTasks.filter((t) => t.status !== 'archived');
+    const todayItems = nonArchived.filter((t) => t.plannedDate === todayKey);
+    const completedToday = todayItems.filter((t) => t.status === 'completed').length;
+    const remainingToday = todayItems.filter((t) => t.status === 'pending').length;
+    const estimatedTodayMin = todayItems.reduce((sum, t) => sum + (t.estimatedMinutes || 0), 0);
+    const overdueCount = nonArchived.filter((t) => {
+      if (t.status !== 'pending') return false;
+      const due = t.deadline || t.plannedDate;
+      return isValidDateKey(due) && due < todayKey;
+    }).length;
+    const actualTodaySeconds = studySessions
+      .filter((s) => resolveSessionDateKey(s) === todayKey)
+      .reduce((sum, s) => sum + getSessionFocusedSeconds(s), 0);
+
+    return {
+      todayTotal: todayItems.length,
+      completedToday,
+      remainingToday,
+      estimatedTodayMin,
+      actualTodaySeconds,
+      overdueCount,
+      todayProgressPercent:
+        todayItems.length > 0 ? Math.round((completedToday / todayItems.length) * 100) : 0,
+    };
+  }, [dailyTasks, studySessions, todayKey]);
+
+  const filteredDailyTasks = useMemo(() => {
+    return dailyTasks
+      .filter((t) => {
+        if (dailyView === 'archived') {
+          if (t.status !== 'archived') return false;
+        } else {
+          if (t.status === 'archived') return false;
+          if (dailyView === 'today' && t.plannedDate !== todayKey) return false;
+          if (dailyView === 'upcoming' && t.plannedDate <= todayKey) return false;
+          if (dailyView === 'overdue') {
+            const due = t.deadline || t.plannedDate;
+            if (t.status !== 'pending' || !isValidDateKey(due) || due >= todayKey) return false;
+          }
+          if (dailyView === 'all' && dailyDateFilter && t.plannedDate !== dailyDateFilter) {
+            return false;
+          }
+        }
+        if (dailySubjectFilter !== 'all' && t.subjectId !== dailySubjectFilter) return false;
+        if (dailyView !== 'archived' && dailyStatusFilter !== 'all' && t.status !== dailyStatusFilter) {
+          return false;
+        }
+        return true;
+      })
+      .sort((a, b) => a.plannedDate.localeCompare(b.plannedDate));
+  }, [dailyTasks, dailyView, dailySubjectFilter, dailyStatusFilter, dailyDateFilter, todayKey]);
+
+  const handleToggleDailyTask = (task: DailyTask) => {
+    const nextStatus = task.status === 'completed' ? 'pending' : 'completed';
+    updateDailyTask(task.id, { status: nextStatus });
+    showToast(
+      nextStatus === 'completed' ? `Completed "${task.title}"` : `Reopened "${task.title}"`,
+      nextStatus === 'completed' ? 'success' : 'info'
+    );
+  };
+
+  const handleArchiveToggleDailyTask = (task: DailyTask) => {
+    const nextStatus = task.status === 'archived' ? 'pending' : 'archived';
+    updateDailyTask(task.id, { status: nextStatus });
+    showToast(
+      nextStatus === 'archived' ? `Archived "${task.title}"` : `Restored "${task.title}"`,
+      'info'
+    );
+  };
+
+  const handleDeleteDailyTask = (taskId: string) => {
+    deleteDailyTask(taskId);
+    showToast('Task deleted. Logged focus sessions are preserved.', 'info');
   };
 
   const filteredTasks = activePlan
@@ -507,6 +634,8 @@ export const PlannerPage: React.FC = () => {
                 <TaskCard
                   key={task.id}
                   task={task}
+                  subjectName={activePlan.subject}
+                  focusedSeconds={taskFocusedSecondsMap.get(task.id) || 0}
                   onStatusChange={handleTaskStatusChange}
                   onMissedClick={(t) => setAdaptiveTargetTask(t)}
                   onSaveNotes={handleSaveNotes}
@@ -533,9 +662,226 @@ export const PlannerPage: React.FC = () => {
         </div>
       )}
 
+      {/* Daily Study Planner & Execution Section */}
+      <section aria-labelledby="daily-planner-heading" className="pt-4 space-y-4">
+        <StudioPanel className="p-5 sm:p-6 space-y-5">
+          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E5E1D6] dark:border-[#1E2F47] pb-4">
+            <div className="space-y-1">
+              <span className="text-[11px] font-mono font-semibold uppercase tracking-[0.14em] text-teal-700 dark:text-teal-400 flex items-center gap-1.5">
+                <CheckSquare className="w-3.5 h-3.5" />
+                <span>Daily Study Planner</span>
+              </span>
+              <h2 id="daily-planner-heading" className="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-100">
+                Daily Tasks &amp; Focus Execution
+              </h2>
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                Organize daily tasks by subject, launch focus sessions directly, and compare planned time against actual focus logged.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {savedPlans.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowImportModal(true)}
+                  className="px-3.5 py-2 rounded-xl bg-[#F7F5EF] dark:bg-[#16263D] hover:bg-[#EFECE3] dark:hover:bg-[#1E2F47] border border-[#E5E1D6] dark:border-[#1E2F47] text-xs font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
+                  <span>Import from Plan</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingDailyTask(null);
+                  setShowDailyTaskModal(true);
+                }}
+                className="px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>New Daily Task</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Today's Execution Summary Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="p-3.5 rounded-xl bg-[#F7F5EF] dark:bg-[#16263D] border border-[#E5E1D6] dark:border-[#1E2F47] space-y-1">
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                Today&apos;s Tasks
+              </span>
+              <div className="text-lg font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                {dailySummary.completedToday} / {dailySummary.todayTotal}
+              </div>
+              <ProgressMeter value={dailySummary.todayProgressPercent} tone="teal" label="Daily task completion" />
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-[#F7F5EF] dark:bg-[#16263D] border border-[#E5E1D6] dark:border-[#1E2F47] space-y-1">
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                <Clock className="w-3 h-3 text-teal-600 dark:text-teal-400" />
+                Planned vs. Focused Today
+              </span>
+              <div className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                {formatFocusedDuration(dailySummary.actualTodaySeconds)}
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                of {dailySummary.estimatedTodayMin}m planned
+              </p>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-[#F7F5EF] dark:bg-[#16263D] border border-[#E5E1D6] dark:border-[#1E2F47] space-y-1">
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                Remaining Today
+              </span>
+              <div className="text-lg font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                {dailySummary.remainingToday}
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">Pending for {todayKey}</p>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-[#F7F5EF] dark:bg-[#16263D] border border-[#E5E1D6] dark:border-[#1E2F47] space-y-1">
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                Overdue
+              </span>
+              <div
+                className={`text-lg font-bold tabular-nums ${
+                  dailySummary.overdueCount > 0
+                    ? 'text-amber-700 dark:text-amber-300'
+                    : 'text-slate-900 dark:text-slate-100'
+                }`}
+              >
+                {dailySummary.overdueCount}
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">Past planned date/deadline</p>
+            </div>
+          </div>
+
+          {/* Daily Task View & Filter Controls */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {(
+                [
+                  { id: 'today', label: 'Today' },
+                  { id: 'upcoming', label: 'Upcoming' },
+                  { id: 'overdue', label: `Overdue (${dailySummary.overdueCount})` },
+                  { id: 'all', label: 'All' },
+                  { id: 'archived', label: 'Archived' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setDailyView(tab.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                    dailyView === tab.id
+                      ? 'bg-teal-700 text-white dark:bg-teal-600'
+                      : 'bg-[#F7F5EF] dark:bg-[#16263D] text-slate-700 dark:text-slate-300 hover:bg-[#EFECE3] dark:hover:bg-[#1E2F47]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Filter daily tasks by subject"
+                value={dailySubjectFilter}
+                onChange={(e) => setDailySubjectFilter(e.target.value)}
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-[#E5E1D6] dark:border-[#1E2F47] bg-[#F7F5EF] dark:bg-[#16263D] text-slate-800 dark:text-slate-100"
+              >
+                <option value="all">All Subjects</option>
+                {subjects.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                    {s.archived ? ' (Archived)' : ''}
+                  </option>
+                ))}
+              </select>
+
+              {dailyView !== 'archived' && (
+                <select
+                  aria-label="Filter daily tasks by status"
+                  value={dailyStatusFilter}
+                  onChange={(e) =>
+                    setDailyStatusFilter(e.target.value as 'all' | 'pending' | 'completed')
+                  }
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-[#E5E1D6] dark:border-[#1E2F47] bg-[#F7F5EF] dark:bg-[#16263D] text-slate-800 dark:text-slate-100"
+                >
+                  <option value="all">All Statuses</option>
+                  <option value="pending">Pending</option>
+                  <option value="completed">Completed</option>
+                </select>
+              )}
+
+              {dailyView === 'all' && (
+                <input
+                  type="date"
+                  aria-label="Filter daily tasks by exact date"
+                  value={dailyDateFilter}
+                  onChange={(e) => setDailyDateFilter(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg text-xs border border-[#E5E1D6] dark:border-[#1E2F47] bg-[#F7F5EF] dark:bg-[#16263D] text-slate-800 dark:text-slate-100 tabular-nums"
+                />
+              )}
+            </div>
+          </div>
+
+          {filteredDailyTasks.length > 0 ? (
+            <div className="space-y-3">
+              {filteredDailyTasks.map((task) => (
+                <DailyTaskCard
+                  key={task.id}
+                  task={task}
+                  subject={subjectById.get(task.subjectId)}
+                  todayKey={todayKey}
+                  actualFocusedSeconds={taskFocusedSecondsMap.get(task.id) || 0}
+                  onToggleComplete={handleToggleDailyTask}
+                  onEdit={(t) => {
+                    setEditingDailyTask(t);
+                    setShowDailyTaskModal(true);
+                  }}
+                  onArchiveToggle={handleArchiveToggleDailyTask}
+                  onDelete={handleDeleteDailyTask}
+                />
+              ))}
+            </div>
+          ) : (
+            <EmptyState
+              icon={<CheckSquare className="w-5 h-5" />}
+              title={
+                dailyView === 'overdue'
+                  ? 'No overdue tasks'
+                  : dailyView === 'archived'
+                  ? 'No archived tasks'
+                  : 'No daily tasks in this view'
+              }
+              description={
+                dailyView === 'today'
+                  ? 'Add a task for today or import upcoming topics from your Study Plan.'
+                  : 'Switch views or create a new daily study task.'
+              }
+              action={
+                dailyView !== 'overdue' && dailyView !== 'archived' ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingDailyTask(null);
+                      setShowDailyTaskModal(true);
+                    }}
+                    className="px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    + New Daily Task
+                  </button>
+                ) : undefined
+              }
+            />
+          )}
+        </StudioPanel>
+      </section>
+
       {adaptiveTargetTask && activePlan && (
         <AdaptiveModal
-          task={adaptiveTargetTask}
+          missedTask={adaptiveTargetTask}
           currentPlan={activePlan}
           isOpen={Boolean(adaptiveTargetTask)}
           onClose={() => setAdaptiveTargetTask(null)}
@@ -551,6 +897,45 @@ export const PlannerPage: React.FC = () => {
           clearQueryParam('action');
         }}
         onCreateTask={handleCreateSingleTask}
+      />
+
+      <DailyTaskModal
+        isOpen={showDailyTaskModal}
+        subjects={subjects}
+        editingTask={editingDailyTask}
+        onClose={() => {
+          setShowDailyTaskModal(false);
+          setEditingDailyTask(null);
+        }}
+        onSaveSubject={(input) => saveSubject(input)}
+        onSubmit={(payload) => {
+          if (editingDailyTask) {
+            updateDailyTask(editingDailyTask.id, payload);
+            showToast(`Updated "${payload.title}"`, 'success');
+          } else {
+            createDailyTask(payload);
+            showToast(`Added "${payload.title}" to Daily Planner`, 'success');
+          }
+        }}
+      />
+
+      <ImportPlanTasksModal
+        isOpen={showImportModal}
+        savedPlans={savedPlans}
+        activePlan={activePlan}
+        existingDailyTasks={dailyTasks}
+        onClose={() => setShowImportModal(false)}
+        onImport={(plan, selectedIds) => {
+          const { added, skippedCount } = importTasksFromStudyPlan(plan, selectedIds);
+          showToast(
+            added.length > 0
+              ? `Imported ${added.length} task${added.length === 1 ? '' : 's'} into Daily Planner${
+                  skippedCount > 0 ? ` (${skippedCount} already imported)` : ''
+                }`
+              : 'All selected tasks are already in your Daily Planner.',
+            added.length > 0 ? 'success' : 'info'
+          );
+        }}
       />
     </div>
   );

@@ -14,9 +14,12 @@ import {
   GraduationCap,
   LogOut,
   LogIn,
+  Timer,
 } from 'lucide-react';
 import { useStorage } from '../../hooks/useStorage';
 import { useAuth } from '../../context/AuthContext';
+import { formatLocalDateKey } from '../../utils/dateUtils';
+import { getSessionFocusedSeconds, resolveSessionDateKey } from '../../services/analytics/studyAnalytics';
 
 interface SidebarProps {
   onCloseMobile?: () => void;
@@ -31,12 +34,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ onCloseMobile, onOpenAuthModal
     ? Math.round((preferences.dailyStudyGoalMinutes / 60) * 10) / 10
     : userProfile.dailyGoalHours || 3;
 
-  // Compute real today study minutes from logged sessions or completed tasks
-  const todayStr = new Date().toISOString().split('T')[0];
-  const todayLoggedMinutes = studySessions
-    .filter((s) => s.date === todayStr)
-    .reduce((sum, s) => sum + (s.actualMinutes || 0), 0);
-  const todayLoggedHours = Math.round((todayLoggedMinutes / 60) * 10) / 10;
+  // Compute real today study hours from canonical focused seconds & local date
+  const todayStr = formatLocalDateKey(new Date());
+  const todayLoggedSeconds = studySessions
+    .filter((s) => resolveSessionDateKey(s) === todayStr)
+    .reduce((sum, s) => sum + getSessionFocusedSeconds(s), 0);
+  const todayLoggedHours = Math.round((todayLoggedSeconds / 3600) * 10) / 10;
 
   const hasEarnedStreak =
     progress.completedTasksCount > 0 || progress.quizzesTaken > 0 || studySessions.length > 0;
@@ -62,6 +65,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onCloseMobile, onOpenAuthModal
 
   const navItems = [
     { path: '/dashboard', label: 'Studio Home', icon: LayoutDashboard },
+    { path: '/focus', label: 'Focus Timer', icon: Timer },
     { path: '/planner', label: 'Study Planner', icon: Calendar },
     { path: '/explain', label: 'AI Explainer', icon: Sparkles },
     { path: '/quiz', label: 'Practice Quiz', icon: HelpCircle },

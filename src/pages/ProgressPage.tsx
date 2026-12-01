@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Flame,
@@ -13,6 +13,8 @@ import {
   RotateCcw,
   Check,
   ChevronRight,
+  Timer,
+  Calendar,
 } from 'lucide-react';
 import { useStorage } from '../hooks/useStorage';
 import { useToast } from '../context/ToastContext';
@@ -24,6 +26,16 @@ import {
   EmptyState,
 } from '../components/ui/Common';
 import { MasteryEngine } from '../services/learning/masteryEngine';
+import {
+  AnalyticsTimeRange,
+  buildStudyAnalyticsReport,
+} from '../services/analytics/studyAnalytics';
+import {
+  DailyFocusBarChart,
+  StudyHeatmapCalendar,
+  SubjectDistributionChart,
+} from '../components/analytics/StudyCharts';
+import { formatFocusedDuration, formatLocalDateKey, addDaysToDateKey } from '../utils/dateUtils';
 
 export const ProgressPage: React.FC = () => {
   const {
@@ -33,6 +45,9 @@ export const ProgressPage: React.FC = () => {
     masteries,
     mistakes,
     spacedReviews,
+    studySessions,
+    subjects,
+    dailyTasks,
     resolveMistake,
     completeSpacedReview,
   } = useStorage();
@@ -40,6 +55,27 @@ export const ProgressPage: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<'overview' | 'mastery' | 'mistakes' | 'spaced'>('overview');
   const [filterResolved, setFilterResolved] = useState(false);
+
+  const todayKey = formatLocalDateKey(new Date());
+  const [timeRange, setTimeRange] = useState<AnalyticsTimeRange>('7d');
+  const [customStartKey, setCustomStartKey] = useState<string>(() => addDaysToDateKey(todayKey, -13));
+  const [customEndKey, setCustomEndKey] = useState<string>(todayKey);
+  const [subjectFilterId, setSubjectFilterId] = useState<string>('all');
+
+  const analyticsReport = useMemo(
+    () =>
+      buildStudyAnalyticsReport({
+        sessions: studySessions,
+        subjects,
+        dailyTasks,
+        activePlan,
+        range: timeRange,
+        customStartKey,
+        customEndKey,
+        subjectFilterId,
+      }),
+    [studySessions, subjects, dailyTasks, activePlan, timeRange, customStartKey, customEndKey, subjectFilterId]
+  );
 
   const totalTasks = activePlan?.tasks.length || progress.totalTasksCount || 0;
   const completedTasks =
@@ -111,9 +147,11 @@ export const ProgressPage: React.FC = () => {
             <Flame className="w-4 h-4 text-amber-500" aria-hidden="true" />
           </div>
           <div className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-            {progress.streakDays} Days
+            {analyticsReport.streak.currentStreakDays || progress.streakDays} Days
           </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400">Consecutive active days</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+            Longest: {analyticsReport.streak.longestStreakDays}d &middot; {analyticsReport.streak.activeDaysCount} active days
+          </p>
         </StudioPanel>
 
         <StudioPanel className="p-5 space-y-1.5">
@@ -124,7 +162,9 @@ export const ProgressPage: React.FC = () => {
           <div className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">
             {progress.totalHoursStudied}h
           </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400">Logged focus hours</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+            Selected range: {formatFocusedDuration(analyticsReport.totalFocusedSeconds)}
+          </p>
         </StudioPanel>
 
         <StudioPanel className="p-5 space-y-1.5">
@@ -157,6 +197,219 @@ export const ProgressPage: React.FC = () => {
       {/* TAB 1: OVERVIEW */}
       {activeTab === 'overview' && (
         <div className="space-y-6">
+          {/* Focus Time, Subject Breakdown, Heatmap & Planner Analytics */}
+          <StudioPanel className="p-6 space-y-6">
+            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E5E1D6] dark:border-[#1E2F47] pb-4">
+              <div>
+                <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                  <Timer className="w-4 h-4 text-teal-700 dark:text-teal-400" aria-hidden="true" />
+                  <span>Focus Time &amp; Study Consistency Analytics</span>
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Computed from real logged focus sessions (excluding breaks and paused time).{' '}
+                  {analyticsReport.streak.ruleDescription}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1 p-1 bg-[#EFECE3] dark:bg-[#16263D] rounded-xl border border-[#E5E1D6] dark:border-[#1E2F47] text-xs font-semibold">
+                  {(
+                    [
+                      { id: 'today', label: 'Today' },
+                      { id: '7d', label: 'Last 7d' },
+                      { id: '30d', label: 'Last 30d' },
+                      { id: 'custom', label: 'Custom' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setTimeRange(opt.id)}
+                      className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+                        timeRange === opt.id
+                          ? 'bg-white dark:bg-[#0F1D32] text-slate-900 dark:text-slate-100 shadow-2xs'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                <select
+                  aria-label="Filter analytics by subject"
+                  value={subjectFilterId}
+                  onChange={(e) => setSubjectFilterId(e.target.value)}
+                  className="px-3 py-1.5 rounded-xl text-xs font-semibold border border-[#E5E1D6] dark:border-[#1E2F47] bg-[#F7F5EF] dark:bg-[#16263D] text-slate-800 dark:text-slate-100"
+                >
+                  <option value="all">All Subjects</option>
+                  {subjects.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                      {s.archived ? ' (Archived)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {timeRange === 'custom' && (
+              <div className="flex flex-wrap items-center gap-3 text-xs">
+                <label className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300 font-semibold">
+                  <Calendar className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+                  <span>From:</span>
+                  <input
+                    type="date"
+                    value={customStartKey}
+                    onChange={(e) => setCustomStartKey(e.target.value)}
+                    className="px-2.5 py-1 rounded-lg border border-[#E5E1D6] dark:border-[#1E2F47] bg-[#F7F5EF] dark:bg-[#16263D] text-slate-900 dark:text-slate-100 tabular-nums"
+                  />
+                </label>
+                <label className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300 font-semibold">
+                  <span>To:</span>
+                  <input
+                    type="date"
+                    value={customEndKey}
+                    onChange={(e) => setCustomEndKey(e.target.value)}
+                    className="px-2.5 py-1 rounded-lg border border-[#E5E1D6] dark:border-[#1E2F47] bg-[#F7F5EF] dark:bg-[#16263D] text-slate-900 dark:text-slate-100 tabular-nums"
+                  />
+                </label>
+              </div>
+            )}
+
+            {/* Period Summary KPIs */}
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              <div className="p-3.5 rounded-xl bg-[#F7F5EF] dark:bg-[#16263D] border border-[#E5E1D6] dark:border-[#1E2F47] space-y-0.5">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  Focused in Period
+                </span>
+                <div className="text-lg font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                  {formatFocusedDuration(analyticsReport.totalFocusedSeconds)}
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  {analyticsReport.periodComparisonPercent !== null
+                    ? `${analyticsReport.periodComparisonPercent >= 0 ? '+' : ''}${
+                        analyticsReport.periodComparisonPercent
+                      }% vs prev period`
+                    : `${analyticsReport.bounds.startKey} → ${analyticsReport.bounds.endKey}`}
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-[#F7F5EF] dark:bg-[#16263D] border border-[#E5E1D6] dark:border-[#1E2F47] space-y-0.5">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  Avg per Active Day
+                </span>
+                <div className="text-lg font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                  {formatFocusedDuration(analyticsReport.averageFocusedSecondsPerActiveDay)}
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  {analyticsReport.activeDaysInPeriod} of {analyticsReport.bounds.dayCount} active days
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-[#F7F5EF] dark:bg-[#16263D] border border-[#E5E1D6] dark:border-[#1E2F47] space-y-0.5">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  Focus Sessions
+                </span>
+                <div className="text-lg font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                  {analyticsReport.sessionCount}
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Completed or saved partial
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-[#F7F5EF] dark:bg-[#16263D] border border-[#E5E1D6] dark:border-[#1E2F47] space-y-0.5">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  Planner Completion
+                </span>
+                <div className="text-lg font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                  {analyticsReport.planner.completionRatePercent}%
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  {analyticsReport.planner.completedTasks}/{analyticsReport.planner.totalPlannedTasks}{' '}
+                  tasks &middot; {analyticsReport.planner.overdueTasks} overdue
+                </p>
+              </div>
+            </div>
+
+            {/* Daily Focus Trend + Planner Comparison */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 pt-1">
+              <div className="lg:col-span-8 space-y-2">
+                <h3 className="text-xs font-mono font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                  Daily Focus Distribution
+                </h3>
+                <DailyFocusBarChart data={analyticsReport.dailySeries} />
+              </div>
+
+              <div className="lg:col-span-4 p-4 rounded-xl bg-[#F7F5EF] dark:bg-[#16263D] border border-[#E5E1D6] dark:border-[#1E2F47] space-y-3">
+                <h3 className="text-xs font-mono font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                  Planned vs. Actual Execution
+                </h3>
+                <div className="space-y-2 text-xs">
+                  <div className="flex justify-between tabular-nums">
+                    <span className="text-slate-600 dark:text-slate-400">Estimated Task Time</span>
+                    <strong className="text-slate-900 dark:text-slate-100">
+                      {analyticsReport.planner.totalEstimatedMinutes}m
+                    </strong>
+                  </div>
+                  <div className="flex justify-between tabular-nums">
+                    <span className="text-slate-600 dark:text-slate-400">Actual Focused Time</span>
+                    <strong className="text-teal-700 dark:text-teal-400">
+                      {formatFocusedDuration(analyticsReport.planner.actualFocusedSeconds)}
+                    </strong>
+                  </div>
+                  <div className="flex justify-between tabular-nums">
+                    <span className="text-slate-600 dark:text-slate-400">Completed Tasks</span>
+                    <strong className="text-slate-900 dark:text-slate-100">
+                      {analyticsReport.planner.completedTasks} / {analyticsReport.planner.totalPlannedTasks}
+                    </strong>
+                  </div>
+                  <div className="flex justify-between tabular-nums">
+                    <span className="text-slate-600 dark:text-slate-400">Pending / Overdue</span>
+                    <strong className="text-amber-700 dark:text-amber-300">
+                      {analyticsReport.planner.pendingTasks} / {analyticsReport.planner.overdueTasks}
+                    </strong>
+                  </div>
+                </div>
+                <div className="pt-1">
+                  <ProgressMeter
+                    value={analyticsReport.planner.completionRatePercent}
+                    tone="teal"
+                    label="Period task completion"
+                  />
+                </div>
+                <div className="pt-1 flex justify-between text-[11px]">
+                  <Link to="/focus" className="font-semibold text-teal-700 dark:text-teal-400 hover:underline">
+                    Open Focus Timer &rarr;
+                  </Link>
+                  <Link to="/planner" className="font-semibold text-teal-700 dark:text-teal-400 hover:underline">
+                    Daily Planner &rarr;
+                  </Link>
+                </div>
+              </div>
+            </div>
+
+            {/* Subject Breakdown */}
+            <div className="pt-4 border-t border-[#E5E1D6] dark:border-[#1E2F47] space-y-3">
+              <h3 className="text-xs font-mono font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                Subject-Wise Breakdown &amp; Goal Progress
+              </h3>
+              <SubjectDistributionChart
+                subjects={analyticsReport.subjectBreakdown}
+                totalFocusedSeconds={analyticsReport.totalFocusedSeconds}
+              />
+            </div>
+
+            {/* 84-day Heatmap */}
+            <div className="pt-4 border-t border-[#E5E1D6] dark:border-[#1E2F47] space-y-3">
+              <h3 className="text-xs font-mono font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                Study Consistency Calendar (84 Days)
+              </h3>
+              <StudyHeatmapCalendar cells={analyticsReport.heatmap} />
+            </div>
+          </StudioPanel>
+
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Active Syllabus Progress */}
             <StudioPanel className="p-6 space-y-4">
