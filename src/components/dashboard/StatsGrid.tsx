@@ -1,5 +1,5 @@
 import React from 'react';
-import { Flame, CheckCircle2, Clock, Calendar, HelpCircle, BookOpen } from 'lucide-react';
+import { CheckCircle2, Clock, Calendar, HelpCircle, BookOpen } from 'lucide-react';
 import { StudyProgress, StudyPlan } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 
@@ -69,13 +69,6 @@ export const StatsGrid: React.FC<StatsGridProps> = ({
       tone: 'text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/50',
     },
     {
-      label: 'Active Streak',
-      value: `${progress.streakDays} Day${progress.streakDays === 1 ? '' : 's'}`,
-      sub: hasRecordedActivity ? 'Logged continuity' : 'Starts on first activity',
-      icon: Flame,
-      tone: 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50',
-    },
-    {
       label: 'Quizzes Completed',
       value: `${progress.quizzesTaken}`,
       sub: progress.quizzesTaken > 0 ? `Recent avg: ${progress.averageQuizScore}%` : 'No quizzes scored yet',
@@ -111,16 +104,19 @@ export const StatsGrid: React.FC<StatsGridProps> = ({
     <div className="space-y-3">
       {!hasRecordedActivity && (
         <p className="text-xs text-slate-600 dark:text-slate-400">
-          Progress metrics, streaks, and mastery averages start at zero and update automatically once you complete a task, study session, or quiz.
+          Progress metrics and mastery averages start at zero and update automatically once you complete a task, study session, or quiz.
         </p>
       )}
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 sm:gap-4">
-        {stats.map((stat) => {
+      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-3 sm:gap-4">
+        {stats.map((stat, idx) => {
           const Icon = stat.icon;
+          const isLast = idx === stats.length - 1;
           return (
             <div
               key={stat.label}
-              className="bg-white dark:bg-[#0F1D32] rounded-2xl border border-[#E5E1D6] dark:border-[#1E2F47] p-4 sm:p-5 flex flex-col justify-between transition-colors"
+              className={`bg-white dark:bg-[#0F1D32] rounded-2xl border border-[#E5E1D6] dark:border-[#1E2F47] p-4 sm:p-5 flex flex-col justify-between transition-colors ${
+                isLast ? 'col-span-2 sm:col-span-1' : ''
+              }`}
             >
               <div className="flex items-center justify-between gap-2 mb-3">
                 <span className="text-[11px] font-mono font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider leading-tight">

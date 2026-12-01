@@ -1,12 +1,39 @@
-import { describe, it, expect } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
 import React from 'react';
 import { BrowserRouter } from 'react-router-dom';
 import { PriorityCard } from '../components/dashboard/PriorityCard';
 import { StatsGrid } from '../components/dashboard/StatsGrid';
+import { Sidebar } from '../components/layout/Sidebar';
+import { AppHeader } from '../components/layout/AppHeader';
+import { StorageService } from '../services/storage/storageService';
 import { StudyTask, StudyProgress } from '../types';
 
+vi.mock('../context/AuthContext', () => ({
+  useAuth: () => ({
+    currentUser: null,
+    userProfile: StorageService.getUserProfile(),
+    preferences: StorageService.getPreferences(),
+    theme: 'light',
+    setTheme: vi.fn(),
+    loading: false,
+    updateProfile: vi.fn().mockResolvedValue(undefined),
+    updatePreferences: vi.fn().mockResolvedValue(undefined),
+    signInWithGoogle: vi.fn(),
+    signInWithEmail: vi.fn(),
+    signUpWithEmail: vi.fn(),
+    logout: vi.fn(),
+    sendVerificationEmail: vi.fn(),
+    reloadUser: vi.fn(),
+  }),
+}));
+
 describe('Dashboard Component Testing', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    StorageService.setActiveUser(null);
+  });
+
   it('renders PriorityCard with top high-priority task details', () => {
     const mockTask: StudyTask = {
       id: 'task-1',
@@ -53,7 +80,7 @@ describe('Dashboard Component Testing', () => {
     expect(screen.getByText(/All Scheduled Tasks Completed/i)).toBeDefined();
   });
 
-  it('renders StatsGrid with user streak and progress metrics', () => {
+  it('renders StatsGrid progress metrics without duplicate Active Streak card', () => {
     const mockProgress: StudyProgress = {
       streakDays: 12,
       totalHoursStudied: 42.5,
@@ -68,8 +95,40 @@ describe('Dashboard Component Testing', () => {
 
     render(<StatsGrid progress={mockProgress} activePlan={null} />);
 
-    expect(screen.getByText('12 Days')).toBeDefined();
+    expect(screen.queryByText('Active Streak')).toBeNull();
+    expect(screen.queryByText('12 Days')).toBeNull();
     expect(screen.getByText('42.5h')).toBeDefined();
     expect(screen.getByText(/87 \/ 100/i)).toBeDefined();
+    expect(screen.getByText('14')).toBeDefined();
+    expect(screen.getByText('3')).toBeDefined();
+    expect(screen.getByText('Not set')).toBeDefined();
+  });
+
+  it('omits Profile, Settings, and duplicate Streak from Sidebar while AppHeader preserves them in top-right controls', () => {
+    render(
+      <BrowserRouter>
+        <Sidebar />
+        <AppHeader
+          onOpenMobileMenu={vi.fn()}
+          onOpenSearch={vi.fn()}
+          onOpenAuthModal={vi.fn()}
+        />
+      </BrowserRouter>
+    );
+
+    // Sidebar keeps primary study workspace nav without Profile or Settings links
+    expect(screen.getByRole('link', { name: /Studio Home/i })).toBeDefined();
+    expect(screen.getByRole('link', { name: /Study Notes/i })).toBeDefined();
+    expect(screen.queryByRole('link', { name: /^Profile$/i })).toBeNull();
+    expect(screen.queryByRole('link', { name: /^Settings$/i })).toBeNull();
+    expect(screen.queryByText(/No streak yet/i)).toBeNull();
+    expect(screen.queryByText(/Day Streak/i)).toBeNull();
+
+    // Top-right header retains Streak link and Profile/Settings menu items
+    expect(screen.getByTitle(/Current active streak/i)).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: /User profile menu/i }));
+    expect(screen.getByRole('link', { name: /Student Profile/i }).getAttribute('href')).toBe('/profile');
+    expect(screen.getByRole('link', { name: /Settings & Preferences/i }).getAttribute('href')).toBe('/settings');
   });
 });
+

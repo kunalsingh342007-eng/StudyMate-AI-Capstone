@@ -10,7 +10,6 @@ import {
   BarChart3,
   Flame,
   Plus,
-  AlertTriangle,
   SlidersHorizontal,
   UserCheck,
   Timer,
@@ -21,8 +20,6 @@ import { StatsGrid } from '../components/dashboard/StatsGrid';
 import { ScheduleList } from '../components/dashboard/ScheduleList';
 import { LearningMap } from '../components/dashboard/LearningMap';
 import { NextBestAction } from '../components/dashboard/NextBestAction';
-import { FocusTimerWidget } from '../components/focus/FocusTimerWidget';
-import { ProgressMeter } from '../components/ui/Common';
 import { AdaptiveModal } from '../components/planner/AdaptiveModal';
 import { OnboardingFlow } from '../components/onboarding/OnboardingFlow';
 import { CreateTaskModal } from '../components/planner/CreateTaskModal';
@@ -30,11 +27,7 @@ import { Banner } from '../components/layout/Banner';
 import { StudyPlan, StudyTask, AdaptedPlanResponse, UserProfile } from '../types';
 import { MasteryEngine } from '../services/learning/masteryEngine';
 import { calculateProfileCompletion } from '../services/learning/profileUtils';
-import {
-  buildStudyAnalyticsReport,
-  getSessionFocusedSeconds,
-} from '../services/analytics/studyAnalytics';
-import { SUBJECT_COLOR_CLASSES } from '../services/subjects/subjectService';
+import { getSessionFocusedSeconds } from '../services/analytics/studyAnalytics';
 import { formatFocusedDuration } from '../utils/dateUtils';
 import { StorageService } from '../services/storage/storageService';
 import { useAuth } from '../context/AuthContext';
@@ -57,8 +50,6 @@ export const DashboardPage: React.FC = () => {
     spacedReviews,
     quizHistory,
     studySessions,
-    subjects,
-    dailyTasks,
     notes,
     completeSpacedReview,
     updateTaskStatus,
@@ -251,24 +242,6 @@ export const DashboardPage: React.FC = () => {
     return items.sort((a, b) => b.timestamp - a.timestamp).slice(0, 4);
   }, [quizHistory, studySessions, notes]);
 
-  const weeklyProductivity = useMemo(
-    () =>
-      buildStudyAnalyticsReport({
-        sessions: studySessions,
-        subjects,
-        dailyTasks,
-        activePlan,
-        range: '7d',
-      }),
-    [studySessions, subjects, dailyTasks, activePlan]
-  );
-
-  const dailyGoalSeconds = Math.max(1, (activeUserProfile.dailyGoalHours || 2) * 3600);
-  const todayGoalProgressPct = Math.min(
-    100,
-    Math.round((weeklyProductivity.planner.todayActualFocusedSeconds / dailyGoalSeconds) * 100)
-  );
-
   // Quick context chips derived strictly from user's own subjects/plan/reviews
   const contextualQuickActions = useMemo(() => {
     const actions: { label: string; to: string }[] = [];
@@ -309,7 +282,6 @@ export const DashboardPage: React.FC = () => {
     return actions.slice(0, 3);
   }, [priorityTask, activePlan, dueReviews, activeUserProfile.subjects]);
 
-  const userEnteredWeakTopics = activeUserProfile.weakTopics || [];
   const todayFormatted = new Date().toLocaleDateString(undefined, {
     weekday: 'long',
     month: 'short',
@@ -443,7 +415,7 @@ export const DashboardPage: React.FC = () => {
         onCreateTask={() => setShowCreateTaskModal(true)}
       />
 
-      {/* C. Interactive Learning Map + D. Next Best Action + Weak Topics */}
+      {/* C. Interactive Learning Map + D. Next Best Action & Profile Summary */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         <div className="xl:col-span-8">
           <LearningMap activePlan={activePlan} syllabus={syllabus} masteries={masteries} />
@@ -451,82 +423,6 @@ export const DashboardPage: React.FC = () => {
 
         <div className="xl:col-span-4 space-y-6">
           <NextBestAction recommendations={recommendations} />
-
-          {/* Weak Topics Card (Real user-entered or quiz-detected weak areas only) */}
-          <section
-            aria-label="Weak Topics"
-            className="bg-white dark:bg-[#0F1D32] rounded-2xl border border-[#E5E1D6] dark:border-[#1E2F47] p-5 space-y-3"
-          >
-            <div className="flex items-center justify-between gap-2 border-b border-[#E5E1D6] dark:border-[#1E2F47] pb-2.5">
-              <span className="text-[11px] font-mono font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
-                <span>Weak Topics</span>
-              </span>
-              <Link
-                to="/profile"
-                className="text-[11px] font-semibold text-teal-700 dark:text-teal-400 hover:underline"
-              >
-                Edit Profile
-              </Link>
-            </div>
-
-            {weakAreas.length > 0 ? (
-              <div className="space-y-2">
-                {weakAreas.slice(0, 3).map((w) => (
-                  <Link
-                    key={w.topic}
-                    to={w.actionRoute}
-                    className="flex items-center justify-between p-2.5 rounded-xl bg-[#F7F5EF] dark:bg-[#16263D] border border-[#E5E1D6] dark:border-[#1E2F47] hover:border-teal-500/50 transition-colors"
-                  >
-                    <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                      {w.topic}
-                    </span>
-                    <span className="text-xs font-mono font-bold text-amber-700 dark:text-amber-300 tabular-nums shrink-0">
-                      {w.mastery}%
-                    </span>
-                  </Link>
-                ))}
-              </div>
-            ) : userEnteredWeakTopics.length > 0 ? (
-              <div className="space-y-2">
-                {userEnteredWeakTopics.slice(0, 4).map((topic) => (
-                  <Link
-                    key={topic}
-                    to={`/explain?topic=${encodeURIComponent(topic)}`}
-                    className="flex items-center justify-between p-2.5 rounded-xl bg-[#F7F5EF] dark:bg-[#16263D] border border-[#E5E1D6] dark:border-[#1E2F47] hover:border-teal-500/50 transition-colors"
-                  >
-                    <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                      {topic}
-                    </span>
-                    <span className="text-[11px] font-semibold text-teal-700 dark:text-teal-400 shrink-0">
-                      Practice &rarr;
-                    </span>
-                  </Link>
-                ))}
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                  No weak topics identified yet. Add challenging topics in your study profile or complete a diagnostic quiz to pinpoint areas needing revision.
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <Link
-                    to="/profile"
-                    className="text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline"
-                  >
-                    Add Weak Topics
-                  </Link>
-                  <span className="text-slate-300 dark:text-slate-600">&middot;</span>
-                  <Link
-                    to="/quiz"
-                    className="text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline"
-                  >
-                    Complete Assessment
-                  </Link>
-                </div>
-              </div>
-            )}
-          </section>
 
           {/* Spaced Review Due Callout (only shown if real due items exist) */}
           {dueReviews.length > 0 && (
@@ -623,82 +519,7 @@ export const DashboardPage: React.FC = () => {
         </div>
       </div>
 
-      {/* E. Focus & Daily Productivity Summary */}
-      <section aria-label="Focus and Daily Productivity" className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        <div className="lg:col-span-5">
-          <FocusTimerWidget compact />
-        </div>
-
-        <div className="lg:col-span-7 bg-white dark:bg-[#0F1D32] rounded-2xl border border-[#E5E1D6] dark:border-[#1E2F47] p-5 flex flex-col justify-between space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5E1D6] dark:border-[#1E2F47] pb-2.5">
-            <span className="text-[11px] font-mono font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-              <BarChart3 className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
-              <span>Daily Focus &amp; Subject Snapshot</span>
-            </span>
-            <Link
-              to="/progress"
-              className="text-[11px] font-semibold text-teal-700 dark:text-teal-400 hover:underline flex items-center gap-1"
-            >
-              <span>Full Analytics</span>
-              <ArrowRight className="w-3 h-3" />
-            </Link>
-          </div>
-
-          <div className="grid grid-cols-3 gap-3 text-xs">
-            <div className="p-3 rounded-xl bg-[#F7F5EF] dark:bg-[#16263D] border border-[#E5E1D6] dark:border-[#1E2F47]">
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 block">Today Focused</span>
-              <strong className="text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-                {formatFocusedDuration(weeklyProductivity.planner.todayActualFocusedSeconds)}
-              </strong>
-            </div>
-            <div className="p-3 rounded-xl bg-[#F7F5EF] dark:bg-[#16263D] border border-[#E5E1D6] dark:border-[#1E2F47]">
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 block">Today Tasks</span>
-              <strong className="text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-                {weeklyProductivity.planner.todayCompletedTasks}/{weeklyProductivity.planner.todayTotalTasks}
-              </strong>
-            </div>
-            <div className="p-3 rounded-xl bg-[#F7F5EF] dark:bg-[#16263D] border border-[#E5E1D6] dark:border-[#1E2F47]">
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 block">7-Day Total</span>
-              <strong className="text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-                {formatFocusedDuration(weeklyProductivity.totalFocusedSeconds)}
-              </strong>
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="flex justify-between text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
-              <span>Daily Goal ({activeUserProfile.dailyGoalHours || 2}h target)</span>
-              <span className="font-mono font-bold">{todayGoalProgressPct}%</span>
-            </div>
-            <ProgressMeter value={todayGoalProgressPct} tone="teal" label="Daily study goal progress" />
-          </div>
-
-          {weeklyProductivity.subjectBreakdown.length > 0 ? (
-            <div className="flex flex-wrap gap-3 text-xs pt-1">
-              {weeklyProductivity.subjectBreakdown.slice(0, 3).map((subj) => {
-                const colors =
-                  SUBJECT_COLOR_CLASSES[subj.colorToken] || SUBJECT_COLOR_CLASSES.teal;
-                return (
-                  <div
-                    key={subj.subjectId}
-                    className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300 tabular-nums"
-                  >
-                    <span className={`w-2 h-2 rounded-full ${colors.dot}`} />
-                    <span className="font-semibold">{subj.subjectName}:</span>
-                    <span className="font-mono">{formatFocusedDuration(subj.weeklyFocusedSeconds)} (7d)</span>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Start a focus timer session or add daily tasks to populate your 7-day subject summary.
-            </p>
-          )}
-        </div>
-      </section>
-
-      {/* F. Progress Overview (Real indicators only) */}
+      {/* E. Progress Overview (Real indicators only) */}
       <section aria-labelledby="progress-overview-heading" className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 id="progress-overview-heading" className="text-sm font-mono font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">

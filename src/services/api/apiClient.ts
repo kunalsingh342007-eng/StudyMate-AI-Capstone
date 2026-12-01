@@ -31,6 +31,7 @@ import {
 } from '../../types';
 
 import { auth } from '../firebase/firebase';
+import { PdfLocalCache } from '../../utils/pdfLocalCache';
 
 class ApiError extends Error {
   constructor(public message: string, public status?: number, public retryable: boolean = true) {
@@ -87,6 +88,9 @@ async function fetchWithTimeout(url: string, options: RequestInit, timeoutMs = 4
 const quizSessionTokens = new Map<string, string>();
 
 async function parseErrorResponse(res: Response, fallbackMessage: string): Promise<string> {
+  if (res.status === 413) {
+    return 'This PDF request exceeded the serverless single-request size limit. Please retry chunked upload or import via Google Drive.';
+  }
   try {
     const contentType = res.headers.get('content-type') || '';
     if (contentType.includes('application/json')) {
@@ -96,6 +100,9 @@ async function parseErrorResponse(res: Response, fallbackMessage: string): Promi
       }
     } else {
       const text = await res.text();
+      if (/FUNCTION_PAYLOAD_TOO_LARGE|Request Entity Too Large/i.test(text)) {
+        return 'This PDF request exceeded the serverless single-request size limit. Please retry chunked upload or import via Google Drive.';
+      }
       if (text && text.trim().length > 0 && !text.trim().startsWith('<')) {
         return text.trim().slice(0, 200);
       }
@@ -296,37 +303,240 @@ export const ApiClient = {
 
   async uploadNotePdf(
     file: File,
-    noteId?: string
-  ): Promise<{ fileId: string; fileName: string; mimeType: string; sizeBytes: number }> {
-    const form = new FormData();
-    form.append('file', file);
-    if (noteId) form.append('noteId', noteId);
-
-    const res = await fetchWithTimeout('/api/notes/pdf/upload', {
-      method: 'POST',
-      body: form,
-    });
-
-    if (!res.ok) {
-      const msg = await parseErrorResponse(res, 'PDF upload failed. Please check the file and try again.');
-      throw new ApiError(msg, res.status);
+    noteId?: string,
+    onProgress?: (info: { percent: number; label: string }) => void
+  ): Promise<{
+    fileId: string;
+    fileName: string;
+    mimeType: string;
+    sizeBytes: number;
+    storageMode: 'server' | 'local_cache';
+  }> {
+    onProgress?.({ percent: 5, label: 'Validating PDF signature...' });
+    const arrayBuffer = await file.arrayBuffer();
+    const headerBytes = new Uint8Array(arrayBuffer.slice(0, Math.min(1024, arrayBuffer.byteLength)));
+    const headerText = new TextDecoder('latin1').decode(headerBytes);
+    if (!headerText.includes('%PDF-') || arrayBuffer.byteLength < 32) {
+      throw new ApiError(
+        'Invalid PDF content. The selected file does not contain a valid %PDF- file signature.',
+        400,
+        false
+      );
     }
 
-    return await res.json();
+    const SINGLE_UPLOAD_THRESHOLD = 3 * 1024 * 1024; // Keep well under Vercel's 4.5 MB limit
+    const CHUNK_SIZE = Math.floor(1.5 * 1024 * 1024); // 1.5 MB chunks
+
+    const saveLocalFallback = async (): Promise<{
+      fileId: string;
+      fileName: string;
+      mimeType: string;
+      sizeBytes: number;
+      storageMode: 'local_cache';
+    }> => {
+      const localId = `localpdf_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      await PdfLocalCache.savePdfBytes(localId, arrayBuffer);
+      onProgress?.({ percent: 100, label: 'Saved to local browser storage' });
+      return {
+        fileId: localId,
+        fileName: file.name,
+        mimeType: 'application/pdf',
+        sizeBytes: file.size,
+        storageMode: 'local_cache',
+      };
+    };
+
+    if (file.size <= SINGLE_UPLOAD_THRESHOLD) {
+      onProgress?.({ percent: 35, label: 'Uploading PDF...' });
+      const form = new FormData();
+      form.append('file', file);
+      if (noteId) form.append('noteId', noteId);
+
+      const res = await fetchWithTimeout('/api/notes/pdf/upload', {
+        method: 'POST',
+        body: form,
+      });
+
+      if (res.status === 413) {
+        return await saveLocalFallback();
+      }
+      if (!res.ok) {
+        const msg = await parseErrorResponse(res, 'PDF upload failed. Please check the file and try again.');
+        throw new ApiError(msg, res.status);
+      }
+
+      const data = await res.json();
+      await PdfLocalCache.savePdfBytes(data.fileId, arrayBuffer);
+      onProgress?.({ percent: 100, label: 'Upload complete' });
+      return { ...data, storageMode: 'server' };
+    }
+
+    // Chunked upload for PDFs > 3 MB (up to 15 MB) so every request stays <= 1.5 MB
+    const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
+    onProgress?.({ percent: 10, label: `Preparing ${totalChunks} upload chunks...` });
+
+    const initRes = await fetchWithTimeout('/api/notes/pdf/upload/init', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fileName: file.name,
+        totalSizeBytes: file.size,
+        totalChunks,
+        noteId,
+      }),
+    });
+
+    if (initRes.status === 413) {
+      return await saveLocalFallback();
+    }
+    if (!initRes.ok) {
+      const msg = await parseErrorResponse(initRes, 'Could not start chunked PDF upload.');
+      throw new ApiError(msg, initRes.status);
+    }
+
+    const { uploadId } = (await initRes.json()) as { uploadId: string };
+
+    for (let idx = 0; idx < totalChunks; idx++) {
+      const start = idx * CHUNK_SIZE;
+      const end = Math.min(file.size, start + CHUNK_SIZE);
+      const slice = file.slice(start, end, 'application/pdf');
+      const chunkForm = new FormData();
+      chunkForm.append('uploadId', uploadId);
+      chunkForm.append('chunkIndex', String(idx));
+      chunkForm.append('chunk', slice, `chunk_${idx}.bin`);
+
+      const pct = Math.round(15 + ((idx + 1) / totalChunks) * 75);
+      onProgress?.({ percent: pct, label: `Uploading part ${idx + 1} of ${totalChunks}...` });
+
+      const chunkRes = await fetchWithTimeout('/api/notes/pdf/upload/chunk', {
+        method: 'POST',
+        body: chunkForm,
+      });
+
+      // If serverless instance scaling separates /tmp between requests or hits 413, fall back cleanly to local browser cache
+      if (chunkRes.status === 404 || chunkRes.status === 413) {
+        return await saveLocalFallback();
+      }
+      if (!chunkRes.ok) {
+        const msg = await parseErrorResponse(
+          chunkRes,
+          `Upload failed at part ${idx + 1} of ${totalChunks}.`
+        );
+        throw new ApiError(msg, chunkRes.status);
+      }
+    }
+
+    onProgress?.({ percent: 94, label: 'Verifying & finalizing PDF...' });
+    const completeRes = await fetchWithTimeout('/api/notes/pdf/upload/complete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uploadId, noteId }),
+    });
+
+    if (completeRes.status === 404 || completeRes.status === 413) {
+      return await saveLocalFallback();
+    }
+    if (!completeRes.ok) {
+      const msg = await parseErrorResponse(completeRes, 'Could not finalize PDF upload.');
+      throw new ApiError(msg, completeRes.status);
+    }
+
+    const data = await completeRes.json();
+    await PdfLocalCache.savePdfBytes(data.fileId, arrayBuffer);
+    onProgress?.({ percent: 100, label: 'Upload complete' });
+    return { ...data, storageMode: 'server' };
   },
 
-  async fetchNotePdfArrayBuffer(fileId: string, shareToken?: string): Promise<ArrayBuffer> {
+  async fetchNotePdfArrayBuffer(
+    fileId: string,
+    shareToken?: string,
+    knownSizeBytes?: number
+  ): Promise<ArrayBuffer> {
+    if (fileId.startsWith('localpdf_')) {
+      const cached = await PdfLocalCache.getPdfBytes(fileId);
+      if (cached) return cached;
+      throw new ApiError(
+        'This local browser PDF copy is unavailable on this device. Re-upload or link via Google Drive.',
+        404,
+        false
+      );
+    }
+
+    const headers: Record<string, string> = {};
+    if (shareToken) headers['x-share-token'] = shareToken;
+
+    let sizeBytes = knownSizeBytes;
+    if (!sizeBytes) {
+      try {
+        const infoRes = await fetchWithTimeout(
+          `/api/notes/pdf/${encodeURIComponent(fileId)}/info`,
+          { method: 'GET', headers }
+        );
+        if (infoRes.ok) {
+          const info = await infoRes.json();
+          if (typeof info?.sizeBytes === 'number') {
+            sizeBytes = info.sizeBytes;
+          }
+        }
+      } catch {
+        // Fall through to standard GET / local cache
+      }
+    }
+
+    const CHUNK_DOWNLOAD_THRESHOLD = 3 * 1024 * 1024;
+    const RANGE_CHUNK = 2 * 1024 * 1024;
+
+    if (sizeBytes && sizeBytes > CHUNK_DOWNLOAD_THRESHOLD) {
+      try {
+        const assembled = new Uint8Array(sizeBytes);
+        let offset = 0;
+        while (offset < sizeBytes) {
+          const end = Math.min(sizeBytes - 1, offset + RANGE_CHUNK - 1);
+          const partRes = await fetchWithTimeout(`/api/notes/pdf/${encodeURIComponent(fileId)}`, {
+            method: 'GET',
+            headers: {
+              ...headers,
+              Range: `bytes=${offset}-${end}`,
+            },
+          });
+          if (!partRes.ok) {
+            throw new ApiError(
+              await parseErrorResponse(partRes, 'Unable to load PDF document.'),
+              partRes.status
+            );
+          }
+          const partBuf = new Uint8Array(await partRes.arrayBuffer());
+          assembled.set(partBuf, offset);
+          offset += partBuf.byteLength;
+          if (partBuf.byteLength === 0) break;
+        }
+        const buffer = assembled.buffer;
+        await PdfLocalCache.savePdfBytes(fileId, buffer);
+        return buffer;
+      } catch (err) {
+        const localFallback = await PdfLocalCache.getPdfBytes(fileId);
+        if (localFallback) return localFallback;
+        throw err;
+      }
+    }
+
     const res = await fetchWithTimeout(`/api/notes/pdf/${encodeURIComponent(fileId)}`, {
       method: 'GET',
       headers: shareToken ? { 'x-share-token': shareToken } : undefined,
     });
 
     if (!res.ok) {
+      if (res.status === 404 || res.status === 413) {
+        const localFallback = await PdfLocalCache.getPdfBytes(fileId);
+        if (localFallback) return localFallback;
+      }
       const msg = await parseErrorResponse(res, 'Unable to load PDF document.');
       throw new ApiError(msg, res.status);
     }
 
-    return await res.arrayBuffer();
+    const buf = await res.arrayBuffer();
+    await PdfLocalCache.savePdfBytes(fileId, buf);
+    return buf;
   },
 
   async syncPdfAccess(

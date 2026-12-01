@@ -71,8 +71,11 @@ describe('User-First Onboarding, Empty States, Review Flow & Data Isolation', ()
     expect(screen.getAllByRole('button', { name: /Create Task/i }).length).toBeGreaterThan(0);
     expect(screen.getByText('Your study plan starts here')).toBeDefined();
     expect(screen.getAllByRole('link', { name: /Build Schedule/i }).length).toBeGreaterThan(0);
-    expect(screen.getByText('0 Days')).toBeDefined();
+    expect(screen.getByText('0h')).toBeDefined();
     expect(screen.getByText('Not set')).toBeDefined();
+    expect(screen.queryByLabelText('Weak Topics')).toBeNull();
+    expect(screen.queryByLabelText('Focus and Daily Productivity')).toBeNull();
+    expect(screen.queryByText('Active Streak')).toBeNull();
     expect(screen.getByText(/Recommendations appear only when there is enough/i)).toBeDefined();
   });
 

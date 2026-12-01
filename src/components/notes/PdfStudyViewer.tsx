@@ -152,8 +152,8 @@ export const PdfStudyViewer: React.FC<PdfStudyViewerProps> = ({
       setLoadError(null);
       try {
         let buffer: ArrayBuffer;
-        if (meta.storageMode === 'server' && meta.fileId) {
-          buffer = await ApiClient.fetchNotePdfArrayBuffer(meta.fileId, shareToken);
+        if ((meta.storageMode === 'server' || meta.storageMode === 'local_cache') && meta.fileId) {
+          buffer = await ApiClient.fetchNotePdfArrayBuffer(meta.fileId, shareToken, meta.sizeBytes);
         } else if (meta.externalUrl) {
           const res = await fetch(meta.externalUrl);
           if (!res.ok) {

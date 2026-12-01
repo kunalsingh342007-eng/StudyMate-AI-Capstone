@@ -524,7 +524,7 @@ export interface NotePdfMetadata {
   driveFileId?: string;
   driveWebViewLink?: string;
   externalUrl?: string;
-  storageMode: 'server' | 'drive_link' | 'external_link';
+  storageMode: 'server' | 'local_cache' | 'drive_link' | 'external_link';
   copyrightConfirmed?: boolean;
 }
 

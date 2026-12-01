@@ -7,9 +7,6 @@ import {
   HelpCircle,
   BarChart3,
   FileText,
-  User,
-  Settings,
-  Flame,
   X,
   GraduationCap,
   LogOut,
@@ -27,7 +24,7 @@ interface SidebarProps {
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({ onCloseMobile, onOpenAuthModal }) => {
-  const { progress, activePlan, studySessions } = useStorage();
+  const { activePlan, studySessions } = useStorage();
   const { userProfile, preferences, currentUser, logout } = useAuth();
 
   const dailyGoalHours = preferences.dailyStudyGoalMinutes
@@ -40,10 +37,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ onCloseMobile, onOpenAuthModal
     .filter((s) => resolveSessionDateKey(s) === todayStr)
     .reduce((sum, s) => sum + getSessionFocusedSeconds(s), 0);
   const todayLoggedHours = Math.round((todayLoggedSeconds / 3600) * 10) / 10;
-
-  const hasEarnedStreak =
-    progress.completedTasksCount > 0 || progress.quizzesTaken > 0 || studySessions.length > 0;
-  const displayStreak = hasEarnedStreak ? progress.streakDays : 0;
 
   const planCompletedCount = activePlan
     ? activePlan.tasks.filter((t) => t.status === 'completed').length
@@ -71,8 +64,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ onCloseMobile, onOpenAuthModal
     { path: '/quiz', label: 'Practice Quiz', icon: HelpCircle },
     { path: '/progress', label: 'Progress & Mastery', icon: BarChart3 },
     { path: '/notes', label: 'Study Notes', icon: FileText },
-    { path: '/profile', label: 'Profile', icon: User },
-    { path: '/settings', label: 'Settings', icon: Settings },
   ];
 
   return (
@@ -140,54 +131,44 @@ export const Sidebar: React.FC<SidebarProps> = ({ onCloseMobile, onOpenAuthModal
         })}
       </nav>
 
-      {/* Honest Study Snapshot Card in Sidebar */}
-      <div className="px-4 py-3.5 mx-3 my-2 rounded-xl bg-[#0F1D32] border border-white/10 space-y-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5 text-amber-300 font-semibold text-xs tabular-nums">
-            <Flame className="w-3.5 h-3.5 text-amber-400" />
-            <span>{displayStreak > 0 ? `${displayStreak}-Day Streak` : 'No streak yet'}</span>
-          </div>
-          {activePlan && (
-            <span className="text-[11px] font-mono text-teal-300 tabular-nums">
+      {/* Daily Goal Snapshot in Sidebar */}
+      <div className="px-4 py-3 mx-3 my-2 rounded-xl bg-[#0F1D32] border border-white/10 space-y-2">
+        <div className="flex items-center justify-between text-[11px] text-slate-400 font-medium tabular-nums">
+          <span>Daily Study Goal</span>
+          <span className="text-slate-200">
+            {todayLoggedHours}h / {dailyGoalHours}h
+          </span>
+        </div>
+        <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
+          <div
+            className="h-full bg-teal-400 rounded-full transition-all duration-300"
+            style={{ width: `${dailyRatio}%` }}
+          />
+        </div>
+        {activePlan && (
+          <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 tabular-nums pt-0.5">
+            <span>Plan Tasks</span>
+            <span className="text-teal-300">
               {planCompletedCount}/{planTotalCount}
             </span>
-          )}
-        </div>
-
-        <div className="space-y-1.5">
-          <div className="flex justify-between text-[11px] text-slate-400 font-medium tabular-nums">
-            <span>Today&apos;s Focus</span>
-            <span className="text-slate-200">
-              {todayLoggedHours}h / {dailyGoalHours}h
-            </span>
           </div>
-          <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-teal-400 rounded-full transition-all duration-300"
-              style={{ width: `${dailyRatio}%` }}
-            />
-          </div>
-        </div>
+        )}
       </div>
 
-      {/* User Profile Mini Footer */}
+      {/* Account Footer */}
       <div className="p-3.5 border-t border-white/10">
         <div className="p-2.5 rounded-xl bg-[#0F1D32] border border-white/10 flex items-center justify-between gap-2">
-          <Link
-            to="/profile"
-            onClick={onCloseMobile}
-            className="flex items-center gap-2.5 min-w-0 flex-1 group focus:outline-none"
-          >
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <div className="w-9 h-9 rounded-lg bg-teal-600/25 border border-teal-400/30 text-teal-200 font-bold text-xs flex items-center justify-center shrink-0">
               {initials}
             </div>
             <div className="truncate">
-              <p className="text-xs font-semibold text-white truncate group-hover:text-teal-300 transition-colors">
+              <p className="text-xs font-semibold text-white truncate">
                 {displayName}
               </p>
               <p className="text-[10px] text-slate-400 truncate">{displayEmail}</p>
             </div>
-          </Link>
+          </div>
 
           <button
             type="button"

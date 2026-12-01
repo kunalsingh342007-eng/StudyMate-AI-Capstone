@@ -27,6 +27,7 @@ export const UploadPdfModal: React.FC<UploadPdfModalProps> = ({
   const [tagsText, setTagsText] = useState('');
   const [description, setDescription] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{ percent: number; label: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -37,6 +38,7 @@ export const UploadPdfModal: React.FC<UploadPdfModalProps> = ({
     setTopic('');
     setTagsText('');
     setDescription('');
+    setUploadProgress(null);
     setError(null);
   }, [open, defaultSubject, availableSubjects]);
 
@@ -84,10 +86,11 @@ export const UploadPdfModal: React.FC<UploadPdfModalProps> = ({
       return;
     }
     setUploading(true);
+    setUploadProgress({ percent: 5, label: 'Preparing upload...' });
     setError(null);
     try {
       const noteId = `note-pdf-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      const uploaded = await ApiClient.uploadNotePdf(file, noteId);
+      const uploaded = await ApiClient.uploadNotePdf(file, noteId, setUploadProgress);
       const now = new Date().toISOString();
       const newNote: StudyNote = {
         id: noteId,
@@ -112,7 +115,7 @@ export const UploadPdfModal: React.FC<UploadPdfModalProps> = ({
           mimeType: uploaded.mimeType,
           sizeBytes: uploaded.sizeBytes,
           lastReadPage: 1,
-          storageMode: 'server',
+          storageMode: uploaded.storageMode,
         },
         lastOpenedAt: now,
         createdAt: now,
@@ -124,6 +127,7 @@ export const UploadPdfModal: React.FC<UploadPdfModalProps> = ({
       setError(err instanceof Error ? err.message : 'PDF upload failed.');
     } finally {
       setUploading(false);
+      setUploadProgress(null);
     }
   };
 
@@ -256,6 +260,21 @@ export const UploadPdfModal: React.FC<UploadPdfModalProps> = ({
               className={inputClass}
             />
           </div>
+
+          {uploading && uploadProgress && (
+            <div className="space-y-1.5 rounded-xl border border-[#E5E1D6] dark:border-[#1E2F47] bg-[#F7F5EF] dark:bg-[#0A1628] p-3">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-teal-700 dark:text-teal-400">
+                <span>{uploadProgress.label}</span>
+                <span className="tabular-nums">{uploadProgress.percent}%</span>
+              </div>
+              <div className="h-1.5 w-full rounded-full bg-[#E5E1D6] dark:bg-[#1E2F47] overflow-hidden">
+                <div
+                  className="h-full bg-teal-600 transition-all duration-200"
+                  style={{ width: `${uploadProgress.percent}%` }}
+                />
+              </div>
+            </div>
+          )}
 
           <div className="flex items-center justify-end gap-2 pt-2">
             <button

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { StorageService } from '../services/storage/storageService';
 import { auth } from '../services/firebase/firebase';
+import { PdfLocalCache } from '../utils/pdfLocalCache';
 import { FirestoreService } from '../services/firebase/firestoreService';
 import { ApiClient } from '../services/api/apiClient';
 import {
@@ -342,6 +343,9 @@ export function useStorage() {
     const target = StorageService.getNotes().find((n) => n.id === id);
     StorageService.deleteNote(id);
     const uid = auth?.currentUser?.uid;
+    if (target?.pdfMetadata?.fileId) {
+      PdfLocalCache.deletePdfBytes(target.pdfMetadata.fileId).catch(() => {});
+    }
     if (uid) {
       FirestoreService.deleteNote(uid, id).catch(() => {});
       ApiClient.deleteWorkspaceNote(id).catch(() => {});

@@ -34,6 +34,7 @@ import { ConfidenceLevel } from '../src/types/index.js';
 import { authenticateToken, requireAuth } from './authMiddleware.js';
 import {
   MAX_PDF_SIZE_BYTES,
+  MAX_PDF_CHUNK_BYTES,
   canAccessPdf,
   deleteStoredPdf,
   getPdfMetadata,
@@ -41,6 +42,9 @@ import {
   sanitizePdfFilename,
   saveUploadedPdf,
   updatePdfAccessPolicy,
+  initChunkedPdfUpload,
+  savePdfUploadChunk,
+  completeChunkedPdfUpload,
 } from './pdfStore.js';
 import { NotesWorkspaceStore } from './notesStore.js';
 import { discoverStudyMaterials, fetchSafeExternalPdf } from './externalResources.js';
@@ -683,7 +687,112 @@ export function createExpressApp() {
     });
   });
 
-  // 9d. Authorized PDF streaming (never publicly exposed for private documents)
+  const pdfChunkUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: {
+      fileSize: MAX_PDF_CHUNK_BYTES,
+      files: 1,
+    },
+  });
+
+  // 9c-1. Chunked PDF Upload Init (stays well under Vercel 4.5 MB payload cap for PDFs up to 15 MB)
+  app.post('/api/notes/pdf/upload/init', requireAuth, (req: Request, res: Response) => {
+    const { fileName, totalSizeBytes, totalChunks, noteId } = req.body || {};
+    const result = initChunkedPdfUpload({
+      ownerId: req.user!.uid,
+      fileName: typeof fileName === 'string' ? fileName : 'study-document.pdf',
+      totalSizeBytes: Number(totalSizeBytes),
+      totalChunks: Number(totalChunks),
+      noteId: typeof noteId === 'string' ? noteId.trim() : undefined,
+    });
+    if (!result.ok || !result.manifest) {
+      return res.status(result.status).json({ error: result.error, requestId: getRequestId(req) });
+    }
+    return res.status(201).json({
+      uploadId: result.manifest.uploadId,
+      totalChunks: result.manifest.totalChunks,
+    });
+  });
+
+  // 9c-2. Chunked PDF Upload Part
+  app.post('/api/notes/pdf/upload/chunk', requireAuth, (req: Request, res: Response) => {
+    pdfChunkUpload.single('chunk')(req, res, (err: any) => {
+      if (err) {
+        return res.status(400).json({
+          error: err?.message || 'Could not process PDF upload chunk.',
+          requestId: getRequestId(req),
+        });
+      }
+      const chunkFile = req.file;
+      if (!chunkFile) {
+        return res.status(400).json({ error: 'Missing PDF upload chunk.', requestId: getRequestId(req) });
+      }
+      const uploadId = typeof req.body?.uploadId === 'string' ? req.body.uploadId.trim() : '';
+      const chunkIndex = Number(req.body?.chunkIndex);
+      const result = savePdfUploadChunk({
+        uploadId,
+        ownerId: req.user!.uid,
+        chunkIndex,
+        buffer: chunkFile.buffer,
+      });
+      if (!result.ok) {
+        return res.status(result.status).json({ error: result.error, requestId: getRequestId(req) });
+      }
+      return res.status(200).json({ ok: true, chunkIndex });
+    });
+  });
+
+  // 9c-3. Chunked PDF Upload Complete (Reassembles & validates %PDF- magic bytes)
+  app.post('/api/notes/pdf/upload/complete', requireAuth, (req: Request, res: Response) => {
+    const { uploadId, noteId } = req.body || {};
+    const result = completeChunkedPdfUpload({
+      uploadId: typeof uploadId === 'string' ? uploadId.trim() : '',
+      ownerId: req.user!.uid,
+      noteId: typeof noteId === 'string' ? noteId.trim() : undefined,
+    });
+    if (!result.ok || !result.meta) {
+      return res.status(result.status).json({ error: result.error, requestId: getRequestId(req) });
+    }
+    return res.status(201).json({
+      fileId: result.meta.fileId,
+      fileName: result.meta.originalName,
+      mimeType: result.meta.mimeType,
+      sizeBytes: result.meta.sizeBytes,
+      visibility: result.meta.visibility,
+      createdAt: result.meta.createdAt,
+    });
+  });
+
+  // 9d-0. Authorized PDF size/metadata lookup (supports chunked Range downloads for large PDFs)
+  app.get('/api/notes/pdf/:fileId/info', (req: Request, res: Response) => {
+    const fileId = String(req.params.fileId || '');
+    const meta = getPdfMetadata(fileId);
+    if (!meta) {
+      return res.status(404).json({ error: 'PDF document not found.', requestId: getRequestId(req) });
+    }
+    const shareToken =
+      typeof req.headers['x-share-token'] === 'string'
+        ? req.headers['x-share-token']
+        : typeof req.query.shareToken === 'string'
+        ? req.query.shareToken
+        : undefined;
+    if (!canAccessPdf(meta, req.user?.uid, shareToken)) {
+      return res.status(req.user ? 403 : 401).json({
+        error: req.user
+          ? 'You do not have permission to view this PDF document.'
+          : 'Authentication required to access this PDF document.',
+        requestId: getRequestId(req),
+      });
+    }
+    return res.json({
+      fileId: meta.fileId,
+      fileName: meta.originalName,
+      mimeType: meta.mimeType,
+      sizeBytes: meta.sizeBytes,
+    });
+  });
+
+  // 9d. Authorized PDF streaming with HTTP Range support (never publicly exposed for private documents)
   app.get('/api/notes/pdf/:fileId', (req: Request, res: Response) => {
     const fileId = String(req.params.fileId || '');
     const meta = getPdfMetadata(fileId);
@@ -713,11 +822,32 @@ export function createExpressApp() {
     }
 
     const safeFileName = sanitizePdfFilename(meta.originalName);
+    const total = bytes.length;
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Length', String(bytes.length));
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('X-PDF-Size', String(total));
     res.setHeader('Content-Disposition', `inline; filename="${safeFileName}"`);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'private, no-store');
+
+    const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range.trim() : '';
+    if (rangeHeader) {
+      const match = /^bytes=(\d+)-(\d*)$/.exec(rangeHeader);
+      if (!match) {
+        return res.status(416).setHeader('Content-Range', `bytes */${total}`).end();
+      }
+      const start = Number(match[1]);
+      const end = match[2] ? Math.min(total - 1, Number(match[2])) : total - 1;
+      if (Number.isNaN(start) || Number.isNaN(end) || start < 0 || start > end || start >= total) {
+        return res.status(416).setHeader('Content-Range', `bytes */${total}`).end();
+      }
+      const slice = bytes.subarray(start, end + 1);
+      res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+      res.setHeader('Content-Length', String(slice.length));
+      return res.status(206).send(slice);
+    }
+
+    res.setHeader('Content-Length', String(total));
     return res.status(200).send(bytes);
   });
 

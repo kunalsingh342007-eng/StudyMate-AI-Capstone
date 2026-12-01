@@ -250,6 +250,12 @@ export const NoteSharePublishModal: React.FC<NoteSharePublishModalProps> = ({
             </div>
           )}
 
+          {note.pdfMetadata?.storageMode === 'local_cache' && (
+            <div className="rounded-xl border border-amber-200 dark:border-amber-900/50 bg-amber-50 dark:bg-amber-950/30 p-3 text-xs text-amber-800 dark:text-amber-200 leading-relaxed">
+              This PDF is currently stored locally on this browser because the serverless host could not retain multi-part chunks across containers. You can read and run AI tools privately here, or link the PDF from Google Drive to share it across devices.
+            </div>
+          )}
+
           {/* Access Level Switcher */}
           <section className="space-y-2.5">
             <div className="flex items-center justify-between">

@@ -288,3 +288,162 @@ export function deleteStoredPdf(
 
   return { ok: true, status: 200 };
 }
+
+export const MAX_PDF_CHUNK_BYTES = Math.floor(2.5 * 1024 * 1024); // 2.5 MB per chunk (well under 4.5 MB serverless limit)
+export const MAX_PDF_CHUNKS = 20;
+
+export interface ChunkedPdfUploadManifest {
+  uploadId: string;
+  ownerId: string;
+  fileName: string;
+  totalSizeBytes: number;
+  totalChunks: number;
+  noteId?: string;
+  createdAt: string;
+}
+
+function getStagingRoot(): string {
+  const base = getPdfStorageBaseDir();
+  const staging = path.join(base, 'staging');
+  fs.mkdirSync(staging, { recursive: true });
+  return staging;
+}
+
+function getSafeUploadDir(uploadId: string): string {
+  const safeId = assertSafeId(uploadId);
+  return resolveConfinedPath(getStagingRoot(), safeId);
+}
+
+export function initChunkedPdfUpload(params: {
+  ownerId: string;
+  fileName?: string;
+  totalSizeBytes: number;
+  totalChunks: number;
+  noteId?: string;
+}): { ok: boolean; status: number; manifest?: ChunkedPdfUploadManifest; error?: string } {
+  if (!Number.isFinite(params.totalSizeBytes) || params.totalSizeBytes <= 0) {
+    return { ok: false, status: 400, error: 'PDF file is empty.' };
+  }
+  if (params.totalSizeBytes > MAX_PDF_SIZE_BYTES) {
+    return {
+      ok: false,
+      status: 400,
+      error: `PDF exceeds maximum allowed file size of ${Math.round(MAX_PDF_SIZE_BYTES / (1024 * 1024))} MB.`,
+    };
+  }
+  if (
+    !Number.isInteger(params.totalChunks) ||
+    params.totalChunks < 1 ||
+    params.totalChunks > MAX_PDF_CHUNKS
+  ) {
+    return { ok: false, status: 400, error: 'Invalid chunk count for PDF upload.' };
+  }
+
+  const uploadId = `up_${crypto.randomUUID().replace(/-/g, '')}`;
+  const uploadDir = getSafeUploadDir(uploadId);
+  fs.mkdirSync(uploadDir, { recursive: true });
+
+  const manifest: ChunkedPdfUploadManifest = {
+    uploadId,
+    ownerId: params.ownerId,
+    fileName: sanitizePdfFilename(params.fileName),
+    totalSizeBytes: Math.floor(params.totalSizeBytes),
+    totalChunks: params.totalChunks,
+    noteId: params.noteId,
+    createdAt: new Date().toISOString(),
+  };
+
+  fs.writeFileSync(resolveConfinedPath(uploadDir, 'manifest.json'), JSON.stringify(manifest), 'utf8');
+  return { ok: true, status: 201, manifest };
+}
+
+export function savePdfUploadChunk(params: {
+  uploadId: string;
+  ownerId: string;
+  chunkIndex: number;
+  buffer: Buffer;
+}): { ok: boolean; status: number; error?: string } {
+  let uploadDir: string;
+  try {
+    uploadDir = getSafeUploadDir(params.uploadId);
+  } catch {
+    return { ok: false, status: 400, error: 'Invalid upload identifier.' };
+  }
+
+  const manifestPath = resolveConfinedPath(uploadDir, 'manifest.json');
+  if (!fs.existsSync(manifestPath)) {
+    return { ok: false, status: 404, error: 'Upload session not found or expired on this server instance.' };
+  }
+
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as ChunkedPdfUploadManifest;
+  if (manifest.ownerId !== params.ownerId) {
+    return { ok: false, status: 403, error: 'Not authorized to upload chunks for this session.' };
+  }
+
+  if (!Number.isInteger(params.chunkIndex) || params.chunkIndex < 0 || params.chunkIndex >= manifest.totalChunks) {
+    return { ok: false, status: 400, error: 'Invalid chunk index.' };
+  }
+
+  if (!Buffer.isBuffer(params.buffer) || params.buffer.length === 0 || params.buffer.length > MAX_PDF_CHUNK_BYTES) {
+    return { ok: false, status: 400, error: 'Invalid PDF chunk size.' };
+  }
+
+  const chunkPath = resolveConfinedPath(uploadDir, `chunk_${params.chunkIndex}.bin`);
+  fs.writeFileSync(chunkPath, params.buffer);
+  return { ok: true, status: 200 };
+}
+
+export function completeChunkedPdfUpload(params: {
+  uploadId: string;
+  ownerId: string;
+  noteId?: string;
+}): { ok: boolean; status: number; meta?: StoredPdfMetadata; error?: string } {
+  let uploadDir: string;
+  try {
+    uploadDir = getSafeUploadDir(params.uploadId);
+  } catch {
+    return { ok: false, status: 400, error: 'Invalid upload identifier.' };
+  }
+
+  const manifestPath = resolveConfinedPath(uploadDir, 'manifest.json');
+  if (!fs.existsSync(manifestPath)) {
+    return { ok: false, status: 404, error: 'Upload session not found or expired on this server instance.' };
+  }
+
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as ChunkedPdfUploadManifest;
+  if (manifest.ownerId !== params.ownerId) {
+    return { ok: false, status: 403, error: 'Not authorized to finalize this upload.' };
+  }
+
+  try {
+    const buffers: Buffer[] = [];
+    for (let i = 0; i < manifest.totalChunks; i++) {
+      const chunkPath = resolveConfinedPath(uploadDir, `chunk_${i}.bin`);
+      if (!fs.existsSync(chunkPath)) {
+        return { ok: false, status: 400, error: `Missing PDF upload chunk ${i + 1} of ${manifest.totalChunks}.` };
+      }
+      buffers.push(fs.readFileSync(chunkPath));
+    }
+
+    const assembled = Buffer.concat(buffers);
+    const meta = saveUploadedPdf({
+      ownerId: params.ownerId,
+      buffer: assembled,
+      originalName: manifest.fileName,
+      declaredMimeType: 'application/pdf',
+      noteId: params.noteId ?? manifest.noteId,
+      visibility: 'private',
+    });
+
+    return { ok: true, status: 201, meta };
+  } catch (err: any) {
+    return { ok: false, status: 400, error: err?.message || 'Assembled PDF failed validation.' };
+  } finally {
+    try {
+      fs.rmSync(uploadDir, { recursive: true, force: true });
+    } catch {
+      // ignore cleanup error
+    }
+  }
+}
+

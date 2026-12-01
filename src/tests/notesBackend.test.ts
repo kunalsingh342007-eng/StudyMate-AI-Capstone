@@ -149,6 +149,89 @@ describe('Notes Studio Backend Security, Sharing & AI Grounding', () => {
       expect(aliceGet.status).toBe(200);
       expect(aliceGet.headers.get('content-type')).toBe('application/pdf');
       expect(aliceGet.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(aliceGet.headers.get('accept-ranges')).toBe('bytes');
+    });
+
+    it('supports chunked upload for large PDFs (>4.5 MB), enforces chunk ownership, and streams via HTTP Range 206', async () => {
+      // Build a 5.2 MB valid %PDF-1.4 binary payload (exceeds Vercel's 4.5 MB single-request limit)
+      const filler = Buffer.alloc(5.2 * 1024 * 1024, 0x20);
+      const header = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n', 'latin1');
+      const footer = Buffer.from('\ntrailer\n<<>>\n%%EOF\n', 'latin1');
+      header.copy(filler, 0);
+      footer.copy(filler, filler.length - footer.length);
+
+      const chunkSize = Math.floor(1.5 * 1024 * 1024);
+      const totalChunks = Math.ceil(filler.length / chunkSize);
+      expect(totalChunks).toBeGreaterThanOrEqual(4);
+
+      const initRes = await fetch(`${baseUrl}/api/notes/pdf/upload/init`, {
+        method: 'POST',
+        headers: { ...AUTH_ALICE, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fileName: 'B_Tech_2nd_Year.pdf',
+          totalSizeBytes: filler.length,
+          totalChunks,
+          noteId: 'note-chunked-1',
+        }),
+      });
+      expect(initRes.status).toBe(201);
+      const { uploadId } = await initRes.json();
+
+      // Bob cannot hijack Alice's upload session
+      const bobHijackForm = new FormData();
+      bobHijackForm.append('uploadId', uploadId);
+      bobHijackForm.append('chunkIndex', '0');
+      bobHijackForm.append('chunk', new Blob([filler.subarray(0, 64)]), 'chunk_0.bin');
+      const bobHijack = await fetch(`${baseUrl}/api/notes/pdf/upload/chunk`, {
+        method: 'POST',
+        headers: AUTH_BOB,
+        body: bobHijackForm,
+      });
+      expect(bobHijack.status).toBe(403);
+
+      // Alice uploads all 1.5 MB chunks
+      for (let i = 0; i < totalChunks; i++) {
+        const start = i * chunkSize;
+        const end = Math.min(filler.length, start + chunkSize);
+        const form = new FormData();
+        form.append('uploadId', uploadId);
+        form.append('chunkIndex', String(i));
+        form.append('chunk', new Blob([filler.subarray(start, end)]), `chunk_${i}.bin`);
+        const chunkRes = await fetch(`${baseUrl}/api/notes/pdf/upload/chunk`, {
+          method: 'POST',
+          headers: AUTH_ALICE,
+          body: form,
+        });
+        expect(chunkRes.status).toBe(200);
+      }
+
+      const completeRes = await fetch(`${baseUrl}/api/notes/pdf/upload/complete`, {
+        method: 'POST',
+        headers: { ...AUTH_ALICE, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ uploadId, noteId: 'note-chunked-1' }),
+      });
+      expect(completeRes.status).toBe(201);
+      const completed = await completeRes.json();
+      expect(completed.sizeBytes).toBe(filler.length);
+      expect(completed.fileName).toBe('B_Tech_2nd_Year.pdf');
+
+      // Authorized metadata / info check
+      const infoRes = await fetch(`${baseUrl}/api/notes/pdf/${completed.fileId}/info`, {
+        headers: AUTH_ALICE,
+      });
+      expect(infoRes.status).toBe(200);
+      const info = await infoRes.json();
+      expect(info.sizeBytes).toBe(filler.length);
+
+      // HTTP Range 206 download in slices (bypasses 4.5 MB serverless response cap)
+      const rangeRes = await fetch(`${baseUrl}/api/notes/pdf/${completed.fileId}`, {
+        headers: { ...AUTH_ALICE, Range: 'bytes=0-1023' },
+      });
+      expect(rangeRes.status).toBe(206);
+      expect(rangeRes.headers.get('content-range')).toBe(`bytes 0-1023/${filler.length}`);
+      const sliceBuf = Buffer.from(await rangeRes.arrayBuffer());
+      expect(sliceBuf.length).toBe(1024);
+      expect(sliceBuf.toString('latin1').startsWith('%PDF-1.4')).toBe(true);
     });
   });
 
