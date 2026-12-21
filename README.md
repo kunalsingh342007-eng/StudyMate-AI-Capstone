@@ -229,6 +229,26 @@ Honest assessment of current design boundaries:
    - *Limitation*: Heavy network hops or slow client mobile networks may experience noticeable generation wait times, mitigated by UI skeleton spinners and timeout handlers.
 
 ---
+Add a new **Read Section** to my existing StudyMate AI Capstone project.
+
+Repository: https://github.com/kunalsingh342007-eng/StudyMate-AI-Capstone
+
+### Features
+1. Add a new "Read" section to the existing navigation/sidebar.
+2. Create a clean reading interface where students can read study material organized by subject, chapter, and topic.
+3. Display a list of available reading materials and open the selected material in a readable view.
+4. Add reading controls: increase/decrease font size, light/dark reading mode, and mark a topic as completed.
+5. Add a reading progress indicator for each chapter.
+6. Allow students to add personal notes while reading.
+7. If a PDF viewing feature already exists, reuse it. Otherwise, provide a simple reading view for text-based content first.
+8. Make the interface responsive for desktop and mobile.
+9. Reuse the project's existing components, styling, routing, and storage approach.
+10. Preserve all existing features, including study plans, quizzes, AI tutor, notes, and progress tracking.
+11. Do not add paid services, expose API keys, or introduce unnecessary dependencies.
+12. Inspect the codebase before making changes. Run the existing build and relevant tests after implementation.
+13. Report the files changed, features implemented, and steps to test the new section.
+
+Keep the implementation small, reliable, and consistent with the existing StudyMate AI design. Do not rewrite the entire application.
 
 ## 📜 License
 Apache-2.0
