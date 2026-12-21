@@ -104,7 +104,7 @@ describe('Dashboard Component Testing', () => {
     expect(screen.getByText('Not set')).toBeDefined();
   });
 
-  it('omits Profile, Settings, and duplicate Streak from Sidebar while AppHeader preserves them in top-right controls', () => {
+  it('omits Profile, Settings, Daily Study Goal, and duplicate Streak from Sidebar while AppHeader preserves them in top-right controls', () => {
     render(
       <BrowserRouter>
         <Sidebar />
@@ -116,11 +116,13 @@ describe('Dashboard Component Testing', () => {
       </BrowserRouter>
     );
 
-    // Sidebar keeps primary study workspace nav without Profile or Settings links
+    // Sidebar keeps primary study workspace nav without Profile, Settings, Daily Study Goal, or Streak
     expect(screen.getByRole('link', { name: /Studio Home/i })).toBeDefined();
     expect(screen.getByRole('link', { name: /Study Notes/i })).toBeDefined();
     expect(screen.queryByRole('link', { name: /^Profile$/i })).toBeNull();
     expect(screen.queryByRole('link', { name: /^Settings$/i })).toBeNull();
+    expect(screen.queryByText(/Daily Study Goal/i)).toBeNull();
+    expect(screen.queryByText(/Plan Tasks/i)).toBeNull();
     expect(screen.queryByText(/No streak yet/i)).toBeNull();
     expect(screen.queryByText(/Day Streak/i)).toBeNull();
 

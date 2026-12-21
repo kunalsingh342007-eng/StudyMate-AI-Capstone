@@ -13,10 +13,7 @@ import {
   LogIn,
   Timer,
 } from 'lucide-react';
-import { useStorage } from '../../hooks/useStorage';
 import { useAuth } from '../../context/AuthContext';
-import { formatLocalDateKey } from '../../utils/dateUtils';
-import { getSessionFocusedSeconds, resolveSessionDateKey } from '../../services/analytics/studyAnalytics';
 
 interface SidebarProps {
   onCloseMobile?: () => void;
@@ -24,26 +21,7 @@ interface SidebarProps {
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({ onCloseMobile, onOpenAuthModal }) => {
-  const { activePlan, studySessions } = useStorage();
-  const { userProfile, preferences, currentUser, logout } = useAuth();
-
-  const dailyGoalHours = preferences.dailyStudyGoalMinutes
-    ? Math.round((preferences.dailyStudyGoalMinutes / 60) * 10) / 10
-    : userProfile.dailyGoalHours || 3;
-
-  // Compute real today study hours from canonical focused seconds & local date
-  const todayStr = formatLocalDateKey(new Date());
-  const todayLoggedSeconds = studySessions
-    .filter((s) => resolveSessionDateKey(s) === todayStr)
-    .reduce((sum, s) => sum + getSessionFocusedSeconds(s), 0);
-  const todayLoggedHours = Math.round((todayLoggedSeconds / 3600) * 10) / 10;
-
-  const planCompletedCount = activePlan
-    ? activePlan.tasks.filter((t) => t.status === 'completed').length
-    : 0;
-  const planTotalCount = activePlan ? activePlan.tasks.length : 0;
-  const dailyRatio =
-    dailyGoalHours > 0 ? Math.min(100, Math.round((todayLoggedHours / dailyGoalHours) * 100)) : 0;
+  const { userProfile, currentUser, logout } = useAuth();
 
   const displayName = currentUser?.displayName || userProfile.name || 'Student';
   const displayEmail = currentUser?.email || userProfile.email || 'Local Workspace';
@@ -105,8 +83,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ onCloseMobile, onOpenAuthModal
       </div>
 
       {/* Navigation List */}
-      <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-        <div className="px-3 pb-2 text-[10px] font-mono font-semibold uppercase tracking-[0.14em] text-slate-500">
+      <nav className="flex-1 px-3 py-5 space-y-1.5 overflow-y-auto">
+        <div className="px-3 pb-2.5 text-[10px] font-mono font-semibold uppercase tracking-[0.14em] text-slate-500">
           Workspace
         </div>
         {navItems.map((item) => {
@@ -117,7 +95,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onCloseMobile, onOpenAuthModal
               to={item.path}
               onClick={onCloseMobile}
               className={({ isActive }) =>
-                `flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-medium transition-colors whitespace-nowrap ${
+                `flex items-center gap-3 px-3.5 py-3 rounded-xl text-xs sm:text-sm font-medium transition-colors whitespace-nowrap ${
                   isActive
                     ? 'bg-teal-500/15 text-teal-200 border border-teal-400/25 font-semibold'
                     : 'text-slate-300 hover:text-white hover:bg-white/6 border border-transparent'
@@ -130,30 +108,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ onCloseMobile, onOpenAuthModal
           );
         })}
       </nav>
-
-      {/* Daily Goal Snapshot in Sidebar */}
-      <div className="px-4 py-3 mx-3 my-2 rounded-xl bg-[#0F1D32] border border-white/10 space-y-2">
-        <div className="flex items-center justify-between text-[11px] text-slate-400 font-medium tabular-nums">
-          <span>Daily Study Goal</span>
-          <span className="text-slate-200">
-            {todayLoggedHours}h / {dailyGoalHours}h
-          </span>
-        </div>
-        <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
-          <div
-            className="h-full bg-teal-400 rounded-full transition-all duration-300"
-            style={{ width: `${dailyRatio}%` }}
-          />
-        </div>
-        {activePlan && (
-          <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 tabular-nums pt-0.5">
-            <span>Plan Tasks</span>
-            <span className="text-teal-300">
-              {planCompletedCount}/{planTotalCount}
-            </span>
-          </div>
-        )}
-      </div>
 
       {/* Account Footer */}
       <div className="p-3.5 border-t border-white/10">
